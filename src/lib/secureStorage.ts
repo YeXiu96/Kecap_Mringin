@@ -33,3 +33,29 @@ export const ExpoSecureStoreAdapter = {
     await SecureStore.deleteItemAsync(key);
   },
 };
+
+// TUGAS 1: Standalone Secure Token Helper (Materi 1.2)
+const TOKEN_KEY = "mringin_auth_token";
+
+export async function saveAuthToken(token: string): Promise<void> {
+  if (isWeb) {
+    if (hasLocalStorage()) window.localStorage.setItem(TOKEN_KEY, token);
+    return;
+  }
+  await SecureStore.setItemAsync(TOKEN_KEY, token);
+}
+
+export async function getAuthToken(): Promise<string | null> {
+  if (isWeb) {
+    return hasLocalStorage() ? window.localStorage.getItem(TOKEN_KEY) : null;
+  }
+  return await SecureStore.getItemAsync(TOKEN_KEY);
+}
+
+export async function deleteAuthToken(): Promise<void> {
+  if (isWeb) {
+    if (hasLocalStorage()) window.localStorage.removeItem(TOKEN_KEY);
+    return;
+  }
+  await SecureStore.deleteItemAsync(TOKEN_KEY);
+}
