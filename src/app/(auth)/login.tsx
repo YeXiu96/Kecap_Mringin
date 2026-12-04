@@ -33,14 +33,14 @@ export default function LoginScreen() {
   const [isRegistering, setIsRegistering] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // TUGAS 2: Supabase Auth Flow (Sign In & Sign Up dengan Loading States dan Validasi)
+  //Nomer 1
   const handleAuth = async () => {
     const cleanEmail = email.trim();
     const cleanPassword = password.trim();
     const cleanFullName = fullName.trim();
 
     if (!cleanEmail || !cleanPassword) {
-      showAuthAlert("Validasi Gagal", "Harap masukkan email dan kata sandi.");
+      showAuthAlert("ValidasI GAGAL", "Harap masukkan email dan kata sandi Yang benar.");
       return;
     }
 
@@ -117,7 +117,6 @@ export default function LoginScreen() {
         if (error) {
           showAuthAlert("Gagal Masuk", error.message || "Email atau kata sandi tidak valid.");
         } else if (data.session) {
-          // Sesi berhasil dibuat, Route Guard di _layout.tsx akan otomatis mengarahkan ke '/'
           router.replace("/");
         }
       }
@@ -177,6 +176,7 @@ export default function LoginScreen() {
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>ALAMAT EMAIL</Text>
                 <TextInput
+                // nomer 2
                   style={styles.input}
                   placeholder="nama@email.com"
                   placeholderTextColor="#9ca3af"
@@ -192,6 +192,7 @@ export default function LoginScreen() {
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>KATA SANDI</Text>
                 <TextInput
+                //nomer 2
                   style={styles.input}
                   placeholder="Minimal 6 karakter"
                   placeholderTextColor="#9ca3af"

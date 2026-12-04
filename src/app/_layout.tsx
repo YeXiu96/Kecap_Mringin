@@ -81,6 +81,14 @@ function RootLayoutNav() {
             headerBackTitle: "Kembali",
           }}
         />
+        {/* MODUL 5: Kamera Dokumentasi Sales & Catatan Bon */}
+        <Stack.Screen
+          name="camera"
+          options={{
+            title: "Dokumentasi Sales & Bon",
+            headerBackTitle: "Kembali",
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );
