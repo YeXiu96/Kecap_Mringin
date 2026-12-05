@@ -13,12 +13,15 @@ TABLE OF CONTENTS
 */
 
 // 1.1 IMPORTS SECTION
+import { showAppAlert, triggerImpact, triggerNotification, triggerSelection } from "@/utils/haptics";
+import { shareLocalFile } from "@/utils/sharing";
 import { CameraType, CameraView, useCameraPermissions } from "expo-camera";
+import * as Device from "expo-device";
+import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -37,17 +40,8 @@ export interface SalesDocNote {
   note: string;
   photoUri: string;
   facing: CameraType;
+  deviceLabel: string;
   createdAt: string;
-}
-
-function showCameraAlert(title: string, message: string) {
-  if (Platform.OS === "web") {
-    if (typeof window !== "undefined") {
-      window.alert(`${title}\n\n${message}`);
-    }
-  } else {
-    Alert.alert(title, message);
-  }
 }
 
 // 1.3 EXPORT DEFAULT FUNCTION
@@ -71,11 +65,13 @@ export default function CameraScreen() {
   const [savedDocs, setSavedDocs] = useState<SalesDocNote[]>([]);
 
   // 2.2 FUNCTION SECTION
-  const toggleCameraFacing = () => {
+  const toggleCameraFacing = async () => {
+    await triggerSelection();
     setFacing((current) => (current === "back" ? "front" : "back"));
   };
 
-  const toggleTorch = () => {
+  const toggleTorch = async () => {
+    await triggerSelection();
     setTorchEnabled((current) => !current);
   };
 
@@ -86,17 +82,21 @@ export default function CameraScreen() {
 
     try {
       setIsTakingPhoto(true);
+      await triggerImpact(Haptics.ImpactFeedbackStyle.Medium);
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.7,
       });
 
       if (photo?.uri) {
         setCapturedUri(photo.uri);
+        await triggerNotification(Haptics.NotificationFeedbackType.Success);
       } else {
-        showCameraAlert("Gagal", "Foto tidak berhasil diambil, silakan coba lagi.");
+        await triggerNotification(Haptics.NotificationFeedbackType.Error);
+        showAppAlert("Gagal", "Foto tidak berhasil diambil, silakan coba lagi.");
       }
     } catch (error: any) {
-      showCameraAlert(
+      await triggerNotification(Haptics.NotificationFeedbackType.Error);
+      showAppAlert(
         "Error Kamera",
         error?.message || "Terjadi kendala saat mengambil gambar.",
       );
@@ -105,20 +105,25 @@ export default function CameraScreen() {
     }
   };
 
-  const handleRetake = () => {
+  const handleRetake = async () => {
+    await triggerSelection();
     setCapturedUri(null);
   };
 
-  const handleSaveDocumentation = () => {
+  const handleSaveDocumentation = async () => {
     if (!capturedUri) return;
 
     const cleanStore = storeName.trim();
     const cleanNote = bonNote.trim();
 
     if (!cleanStore) {
-      showCameraAlert("Nama Toko Kosong", "Isi nama toko terlebih dahulu (mis. Toko A).");
+      await triggerNotification(Haptics.NotificationFeedbackType.Warning);
+      showAppAlert("Nama Toko Kosong", "Isi nama toko terlebih dahulu (mis. Toko A).");
       return;
     }
+
+    const deviceLabel =
+      [Device.brand, Device.modelName].filter(Boolean).join(" ") || Platform.OS;
 
     const newRecord: SalesDocNote = {
       id: `DOC-${Date.now().toString().slice(-5)}`,
@@ -126,6 +131,7 @@ export default function CameraScreen() {
       note: cleanNote || "Tanpa catatan tambahan",
       photoUri: capturedUri,
       facing,
+      deviceLabel,
       createdAt: new Date().toLocaleString("id-ID"),
     };
 
@@ -135,13 +141,23 @@ export default function CameraScreen() {
     setBonNote("");
     setActiveTab("list");
 
-    showCameraAlert(
+    await triggerNotification(Haptics.NotificationFeedbackType.Success);
+    showAppAlert(
       "Dokumentasi Tersimpan",
       `Catatan bon untuk "${newRecord.storeName}" berhasil disimpan sementara.`,
     );
   };
 
-  const handleDeleteDoc = (id: string) => {
+  const handleSharePhoto = async (uri: string, label: string) => {
+    await triggerImpact(Haptics.ImpactFeedbackStyle.Light);
+    await shareLocalFile(uri, {
+      dialogTitle: `Bagikan Foto Bon (${label})`,
+      mimeType: "image/jpeg",
+    });
+  };
+
+  const handleDeleteDoc = async (id: string) => {
+    await triggerImpact(Haptics.ImpactFeedbackStyle.Light);
     setSavedDocs((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -176,7 +192,10 @@ export default function CameraScreen() {
       {/* Header Tab Switcher: Kamera vs Daftar Catatan Sementara */}
       <View style={styles.tabBar}>
         <Pressable
-          onPress={() => setActiveTab("camera")}
+          onPress={() => {
+            triggerSelection();
+            setActiveTab("camera");
+          }}
           style={[styles.tabItem, activeTab === "camera" && styles.tabItemActive]}
         >
           <Text style={[styles.tabText, activeTab === "camera" && styles.tabTextActive]}>
@@ -184,7 +203,10 @@ export default function CameraScreen() {
           </Text>
         </Pressable>
         <Pressable
-          onPress={() => setActiveTab("list")}
+          onPress={() => {
+            triggerSelection();
+            setActiveTab("list");
+          }}
           style={[styles.tabItem, activeTab === "list" && styles.tabItemActive]}
         >
           <Text style={[styles.tabText, activeTab === "list" && styles.tabTextActive]}>
@@ -219,9 +241,18 @@ export default function CameraScreen() {
                 <Text style={styles.docMeta}>
                   🕒 {item.createdAt} • Kamera: {item.facing === "back" ? "Belakang" : "Depan"}
                 </Text>
-                <Pressable onPress={() => handleDeleteDoc(item.id)} style={styles.deleteLink}>
-                  <Text style={styles.deleteLinkText}>Hapus Catatan</Text>
-                </Pressable>
+                <Text style={styles.docDeviceMeta}>📱 Perangkat: {item.deviceLabel}</Text>
+                <View style={styles.docActionRow}>
+                  <Pressable
+                    onPress={() => handleSharePhoto(item.photoUri, item.storeName)}
+                    style={styles.shareLink}
+                  >
+                    <Text style={styles.shareLinkText}>📤 Bagikan Foto</Text>
+                  </Pressable>
+                  <Pressable onPress={() => handleDeleteDoc(item.id)} style={styles.deleteLink}>
+                    <Text style={styles.deleteLinkText}>Hapus Catatan</Text>
+                  </Pressable>
+                </View>
               </View>
             </View>
           )}
@@ -266,6 +297,13 @@ export default function CameraScreen() {
                   <Text style={styles.primaryButtonText}>Simpan Catatan</Text>
                 </Pressable>
               </View>
+
+              <Pressable
+                onPress={() => handleSharePhoto(capturedUri, storeName.trim() || "Preview Bon")}
+                style={styles.sharePreviewBtn}
+              >
+                <Text style={styles.sharePreviewBtnText}>📤 Bagikan Langsung (expo-sharing)</Text>
+              </Pressable>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -616,9 +654,43 @@ const styles = StyleSheet.create({
     color: "#6b7280",
     marginTop: 6,
   },
+  docDeviceMeta: {
+    fontSize: 11,
+    color: "#92400e",
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  docActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+    marginTop: 8,
+  },
+  shareLink: {
+    backgroundColor: "#fef3c7",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  shareLinkText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#78350f",
+  },
+  sharePreviewBtn: {
+    backgroundColor: "#b45309",
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: "center",
+    marginTop: 4,
+  },
+  sharePreviewBtnText: {
+    color: "#ffffff",
+    fontWeight: "700",
+    fontSize: 13,
+  },
   deleteLink: {
     alignSelf: "flex-start",
-    marginTop: 6,
   },
   deleteLinkText: {
     fontSize: 11,

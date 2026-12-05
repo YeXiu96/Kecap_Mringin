@@ -89,6 +89,30 @@ function RootLayoutNav() {
             headerBackTitle: "Kembali",
           }}
         />
+        {/* MODUL 5: Lokasi GPS Mitra Sales */}
+        <Stack.Screen
+          name="location"
+          options={{
+            title: "Lokasi Mitra & GPS",
+            headerBackTitle: "Kembali",
+          }}
+        />
+        {/* MODUL 5: Pemilih Berkas PO & Dokumen Mitra */}
+        <Stack.Screen
+          name="document"
+          options={{
+            title: "Berkas PO Mitra",
+            headerBackTitle: "Kembali",
+          }}
+        />
+        {/* MODUL 5 (Out-of-Module): Info Perangkat, Haptics & Sharing */}
+        <Stack.Screen
+          name="device"
+          options={{
+            title: "Info & Akses Perangkat",
+            headerBackTitle: "Kembali",
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );

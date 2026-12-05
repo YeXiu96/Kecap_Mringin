@@ -2,7 +2,7 @@ import { ProductCatalog } from "@/components/ProductCatalog";
 import { UserGreeting } from "@/components/UserGreeting";
 import { styles } from "@/constants/styles";
 import { router } from "expo-router";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 export default function Index() {
   return (
@@ -12,39 +12,45 @@ export default function Index() {
 
       <Text style={styles.headerTitle}>Katalog Kecap Mringin</Text>
 
-      {/* Tombol Navigasi Fitur: Katalog API & Dokumentasi Kamera Sales */}
-      <View style={{ flexDirection: "row", gap: 10, marginBottom: 14 }}>
+      {/* Baris 1: Katalog API & Kamera Dokumentasi Sales */}
+      <View style={homeStyles.buttonRow}>
         <Pressable
           onPress={() => router.push("/market" as any)}
-          style={{
-            flex: 1,
-            backgroundColor: "#78350f",
-            paddingVertical: 12,
-            paddingHorizontal: 10,
-            borderRadius: 10,
-            alignItems: "center",
-          }}
+          style={[homeStyles.navBtn, { backgroundColor: "#78350f" }]}
         >
-          <Text style={{ color: "#fff", fontWeight: "700", fontSize: 13 }}>
-            🛒 Produk API
-          </Text>
+          <Text style={homeStyles.navBtnText}>🛒 Produk API</Text>
         </Pressable>
 
-        {/* MODUL 5: Tombol menuju fitur Kamera Dokumentasi Sales / Catatan Bon */}
+        {/* MODUL 5: Kamera (expo-camera + expo-sharing + expo-device) */}
         <Pressable
           onPress={() => router.push("/camera" as any)}
-          style={{
-            flex: 1,
-            backgroundColor: "#b45309",
-            paddingVertical: 12,
-            paddingHorizontal: 10,
-            borderRadius: 10,
-            alignItems: "center",
-          }}
+          style={[homeStyles.navBtn, { backgroundColor: "#b45309" }]}
         >
-          <Text style={{ color: "#fff", fontWeight: "700", fontSize: 13 }}>
-            📸 Catatan Bon Sales
-          </Text>
+          <Text style={homeStyles.navBtnText}>📸 Bon Sales</Text>
+        </Pressable>
+      </View>
+
+      {/* Baris 2 (MODUL 5): Lokasi GPS, Berkas PO, & Info Perangkat/Haptics */}
+      <View style={[homeStyles.buttonRow, { marginBottom: 14 }]}>
+        <Pressable
+          onPress={() => router.push("/location" as any)}
+          style={[homeStyles.navBtn, { backgroundColor: "#92400e" }]}
+        >
+          <Text style={homeStyles.navBtnText}>📍 Lokasi GPS</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => router.push("/document" as any)}
+          style={[homeStyles.navBtn, { backgroundColor: "#a16207" }]}
+        >
+          <Text style={homeStyles.navBtnText}>📄 Berkas PO</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => router.push("/device" as any)}
+          style={[homeStyles.navBtn, { backgroundColor: "#451a03" }]}
+        >
+          <Text style={homeStyles.navBtnText}>📱 Perangkat</Text>
         </Pressable>
       </View>
 
@@ -52,3 +58,24 @@ export default function Index() {
     </View>
   );
 }
+
+const homeStyles = StyleSheet.create({
+  buttonRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 8,
+  },
+  navBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  navBtnText: {
+    color: "#ffffff",
+    fontWeight: "700",
+    fontSize: 12,
+  },
+});

@@ -10,11 +10,19 @@ import {
   ActivityIndicator,
   Platform,
   Modal,
+  Switch,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
+import * as Haptics from "expo-haptics";
 import { productData } from "@/constants/productData";
 import { processOrderTransaction, validatePromoCode } from "@/services/orderService";
 import { OrderReceipt, PromoDiscount } from "@/types/order";
+import {
+  isGlobalHapticsEnabled,
+  setGlobalHapticsEnabled,
+  triggerNotification,
+  triggerSelection,
+} from "@/utils/haptics";
 
 // Helper agar Alert bekerja di Mobile maupun Web
 function showAlert(title: string, message: string, onOk?: () => void) {
@@ -59,6 +67,15 @@ export default function ProductDetailScreen() {
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
   const [orderReceipt, setOrderReceipt] = useState<OrderReceipt | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [hapticsEnabled, setHapticsEnabled] = useState(isGlobalHapticsEnabled());
+
+  const handleToggleHaptics = async (val: boolean) => {
+    setHapticsEnabled(val);
+    setGlobalHapticsEnabled(val);
+    if (val) {
+      await triggerSelection(true);
+    }
+  };
 
   const isAvailable = currentStock > 0;
 
@@ -83,6 +100,7 @@ export default function ProductDetailScreen() {
       .then((promoResult) => {
         // Callback .then() dieksekusi jika Promise menghasilkan resolve()
         setAppliedPromo(promoResult);
+        triggerNotification(Haptics.NotificationFeedbackType.Success, hapticsEnabled);
         showAlert(
           "Promo Berhasil Digunakan! 🎉",
           `${promoResult.description}\nPotongan diskon ${promoResult.discountPercent}% berhasil diterapkan.`,
@@ -91,6 +109,7 @@ export default function ProductDetailScreen() {
       .catch((error: Error) => {
         // Callback .catch() dieksekusi jika Promise menghasilkan reject()
         setAppliedPromo(null);
+        triggerNotification(Haptics.NotificationFeedbackType.Error, hapticsEnabled);
         showAlert("Promo Gagal ❌", error.message);
       })
       .finally(() => {
@@ -137,11 +156,13 @@ export default function ProductDetailScreen() {
       // 3. Chaining .then() Kedua: Menampilkan hasil struk ke Modal antarmuka pengguna
       .then((_formattedReceipt) => {
         setOrderError(null);
+        triggerNotification(Haptics.NotificationFeedbackType.Success, hapticsEnabled);
       })
       // 4. .catch(): Menangkap reject() saat pesanan melebihi stok atau stok habis
       .catch((err: Error) => {
         setOrderReceipt(null);
         setOrderError(err.message);
+        triggerNotification(Haptics.NotificationFeedbackType.Error, hapticsEnabled);
       })
       // 5. .finally(): Reset state loading saat Promise selesai
       .finally(() => {
@@ -208,19 +229,41 @@ export default function ProductDetailScreen() {
           <Text style={detailStyles.label}>Jumlah Botol:</Text>
           <View style={detailStyles.counterBox}>
             <Pressable
-              onPress={() => setQuantity((q) => Math.max(1, q - 1))}
+              onPress={() => {
+                triggerSelection(hapticsEnabled);
+                setQuantity((q) => Math.max(1, q - 1));
+              }}
               style={detailStyles.counterBtn}
             >
               <Text style={detailStyles.counterBtnText}>−</Text>
             </Pressable>
             <Text style={detailStyles.quantityText}>{quantity}</Text>
             <Pressable
-              onPress={() => setQuantity((q) => q + 1)}
+              onPress={() => {
+                triggerSelection(hapticsEnabled);
+                setQuantity((q) => q + 1);
+              }}
               style={detailStyles.counterBtn}
             >
               <Text style={detailStyles.counterBtnText}>+</Text>
             </Pressable>
           </View>
+        </View>
+
+        {/* Toggle Haptic Feedback (MODUL 5: expo-haptics) */}
+        <View style={detailStyles.switchRow}>
+          <View style={{ flex: 1, marginRight: 10 }}>
+            <Text style={detailStyles.switchLabel}>Getaran Haptik (expo-haptics)</Text>
+            <Text style={detailStyles.switchSub}>
+              {hapticsEnabled ? "Aktif saat tekan stepper, promo, & pesan" : "Getaran dimatikan"}
+            </Text>
+          </View>
+          <Switch
+            value={hapticsEnabled}
+            onValueChange={handleToggleHaptics}
+            trackColor={{ false: "#d1d5db", true: "#fbbf24" }}
+            thumbColor={hapticsEnabled ? "#78350f" : "#9ca3af"}
+          />
         </View>
 
         {/* Form Kupon Promo (Demonstrasi .resolve() & .reject()) */}
