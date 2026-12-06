@@ -26,9 +26,10 @@ TABLE OF CONTENTS
 import { showAppAlert, triggerImpact, triggerNotification } from "@/utils/haptics";
 import { shareLocalFile } from "@/utils/sharing";
 import * as DocumentPicker from "expo-document-picker";
+import { Directory, File, Paths } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 // 1.2 HELPER SECTION
 function formatFileSize(bytes?: number): string {
@@ -42,6 +43,16 @@ function formatFileSize(bytes?: number): string {
     return `${bytes} bytes (${(bytes / 1024).toFixed(1)} KB)`;
   }
   return `${bytes} bytes (${(bytes / (1024 * 1024)).toFixed(2)} MB)`;
+}
+
+async function copyIntoAppCache(asset: DocumentPicker.DocumentPickerAsset): Promise<DocumentPicker.DocumentPickerAsset> {
+  const folder = new Directory(Paths.cache, "documents");
+  folder.create({ intermediates: true, idempotent: true });
+
+  const target = new File(folder, asset.name);
+  await new File(asset.uri).copy(target, { overwrite: true });
+
+  return { ...asset, uri: target.uri };
 }
 
 // 1.3 EXPORT DEFAULT FUNCTION
@@ -59,7 +70,7 @@ export default function DocumentScreen() {
 
     try {
       const result: DocumentPicker.DocumentPickerResult = await DocumentPicker.getDocumentAsync({
-        copyToCacheDirectory: true,
+        copyToCacheDirectory: Platform.OS !== "android",
         multiple: false,
       });
 
@@ -70,7 +81,7 @@ export default function DocumentScreen() {
       }
 
       if (result.assets && result.assets.length > 0) {
-        const pickedAsset = result.assets[0];
+        const pickedAsset = Platform.OS === "android" ? await copyIntoAppCache(result.assets[0]) : result.assets[0];
         setDocument(pickedAsset);
         setPickerStatus(`Berkas "${pickedAsset.name}" berhasil dimuat.`);
         setRecentDocs((prev) => [
