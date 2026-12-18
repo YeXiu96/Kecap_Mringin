@@ -5,8 +5,12 @@ import { ActivityIndicator, StyleSheet, Text, View, useColorScheme } from 'react
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { setupForegroundNotificationHandler } from '@/lib/notificationService'; // MODUL 6 Tugas 1
 
 SplashScreen.preventAutoHideAsync();
+
+// MODUL 6: tampilkan banner walau aplikasi sedang dibuka (dipanggil sekali, di luar komponen)
+setupForegroundNotificationHandler();
 
 function RootLayoutNav() {
   const colorScheme = useColorScheme();
@@ -18,7 +22,7 @@ function RootLayoutNav() {
   useEffect(() => {
     if (isLoading) return;
 
-    const inAuthGroup = segments[0] === '(auth)';
+    const inAuthGroup = (segments[0] as string) === '(auth)';
 
     if (!session && !inAuthGroup) {
       // User belum login mencoba akses area privat -> arahkan ke login
@@ -110,6 +114,22 @@ function RootLayoutNav() {
           name="device"
           options={{
             title: "Info & Akses Perangkat",
+            headerBackTitle: "Kembali",
+          }}
+        />
+        {/* MODUL 6 Tugas 1: Notifikasi lokal & terjadwal */}
+        <Stack.Screen
+          name="local"
+          options={{
+            title: "Pengingat Toko",
+            headerBackTitle: "Kembali",
+          }}
+        />
+        {/* MODUL 6 Tugas 2: Pendaftaran token push */}
+        <Stack.Screen
+          name="push"
+          options={{
+            title: "Token Push",
             headerBackTitle: "Kembali",
           }}
         />
