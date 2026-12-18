@@ -13,6 +13,7 @@ TABLE OF CONTENTS
 */
 
 // 1.1 IMPORTS SECTION
+import { ScreenShell } from "@/components/ScreenShell";
 import { showAppAlert, triggerImpact, triggerNotification, triggerSelection } from "@/utils/haptics";
 import { shareLocalFile } from "@/utils/sharing";
 import { CameraType, CameraView, useCameraPermissions } from "expo-camera";
@@ -188,7 +189,8 @@ export default function CameraScreen() {
 
   // 2.4 MAIN RENDERING SECTION
   return (
-    <View style={styles.container}>
+    <ScreenShell>
+      <View style={styles.container}>
       {/* Header Tab Switcher: Kamera vs Daftar Catatan Sementara */}
       <View style={styles.tabBar}>
         <Pressable
@@ -308,15 +310,17 @@ export default function CameraScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       ) : (
-        /* TAMPILAN LIVE CAMERA VIEW (Wajib flex: 1 agar tidak blank!) */
+        /* TAMPILAN LIVE CAMERA VIEW (CameraView self-closing + overlay sibling agar tombol tampil) */
         <View style={styles.cameraWrapper}>
           <CameraView
             ref={cameraRef}
-            style={styles.camera}
+            style={StyleSheet.absoluteFill}
             facing={facing}
             enableTorch={torchEnabled}
             onCameraReady={() => setIsCameraReady(true)}
-          >
+          />
+
+          <View style={styles.cameraOverlay} pointerEvents="box-none">
             {/* Top Bar Overlay */}
             <View style={styles.cameraTopOverlay}>
               <View style={styles.badgeOverlay}>
@@ -358,10 +362,11 @@ export default function CameraScreen() {
                 <Text style={styles.hintText}>Arahkan ke nota / bon toko</Text>
               </View>
             </View>
-          </CameraView>
+          </View>
         </View>
       )}
-    </View>
+      </View>
+    </ScreenShell>
   );
 }
 
@@ -369,11 +374,11 @@ export default function CameraScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#F8F6F1",
   },
   centerContainer: {
     flex: 1,
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#F8F6F1",
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
@@ -381,63 +386,72 @@ const styles = StyleSheet.create({
   infoText: {
     marginTop: 12,
     fontSize: 14,
-    color: "#78350f",
-    fontWeight: "600",
+    color: "#2E1508",
+    fontWeight: "700",
   },
   permissionTitle: {
     fontSize: 20,
-    fontWeight: "800",
-    color: "#451a03",
+    fontWeight: "900",
+    color: "#2E1508",
     marginBottom: 8,
     textAlign: "center",
   },
   permissionDesc: {
     fontSize: 14,
-    color: "#78350f",
+    color: "#6A625B",
     textAlign: "center",
     lineHeight: 20,
     marginBottom: 20,
   },
   primaryButton: {
-    backgroundColor: "#78350f",
+    backgroundColor: "#2E1508",
     paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 10,
+    paddingVertical: 13,
+    borderRadius: 14,
     alignItems: "center",
   },
   primaryButtonText: {
     color: "#ffffff",
-    fontWeight: "700",
+    fontWeight: "800",
     fontSize: 14,
   },
   tabBar: {
     flexDirection: "row",
-    backgroundColor: "#fde68a",
+    backgroundColor: "#F2ECE1",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E8E2D5",
     padding: 6,
     gap: 6,
   },
   tabItem: {
     flex: 1,
     paddingVertical: 10,
-    borderRadius: 8,
+    borderRadius: 10,
     alignItems: "center",
   },
   tabItemActive: {
-    backgroundColor: "#78350f",
+    backgroundColor: "#2E1508",
   },
   tabText: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#78350f",
+    color: "#6A625B",
   },
   tabTextActive: {
     color: "#ffffff",
+    fontWeight: "800",
   },
   cameraWrapper: {
     flex: 1,
+    position: "relative",
+    backgroundColor: "#000000",
   },
-  camera: {
-    flex: 1,
+  cameraOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     justifyContent: "space-between",
   },
   cameraTopOverlay: {
@@ -472,8 +486,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    paddingVertical: 20,
+    backgroundColor: "rgba(0, 0, 0, 0.55)",
+    paddingTop: 18,
+    paddingBottom: Platform.OS === "ios" ? 34 : 20,
     paddingHorizontal: 16,
   },
   controlBtn: {
@@ -576,9 +591,9 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     flex: 2,
-    backgroundColor: "#78350f",
+    backgroundColor: "#2E1508",
     paddingVertical: 12,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: "center",
   },
   listContent: {
@@ -678,9 +693,9 @@ const styles = StyleSheet.create({
     color: "#78350f",
   },
   sharePreviewBtn: {
-    backgroundColor: "#b45309",
-    paddingVertical: 11,
-    borderRadius: 10,
+    backgroundColor: "#C2410C",
+    paddingVertical: 12,
+    borderRadius: 12,
     alignItems: "center",
     marginTop: 4,
   },

@@ -1,11 +1,16 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider, Stack, useRouter, useSegments } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
-import { ActivityIndicator, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
-import { setupForegroundNotificationHandler } from '@/lib/notificationService'; // MODUL 6 Tugas 1
+import {
+  ResolvedNotificationRoute,
+  resolveNotificationRoute,
+  setupForegroundNotificationHandler,
+} from '@/lib/notificationService'; // MODUL 6
 
 SplashScreen.preventAutoHideAsync();
 
@@ -17,6 +22,77 @@ function RootLayoutNav() {
   const { session, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const handledNotificationIdRef = useRef<string | null>(null);
+  const pendingRouteRef = useRef<ResolvedNotificationRoute | null>(null);
+
+  const navigateToTarget = useCallback(
+    (target: ResolvedNotificationRoute) => {
+      if (target.params) {
+        router.push({ pathname: target.pathname, params: target.params } as any);
+      } else {
+        router.push(target.pathname as any);
+      }
+    },
+    [router],
+  );
+
+  const handleNotificationResponse = useCallback(
+    (response: Notifications.NotificationResponse | null, source: 'cold-start' | 'tap') => {
+      if (!response) return;
+
+      const notificationId = response.notification.request.identifier;
+      if (handledNotificationIdRef.current === notificationId) return;
+      handledNotificationIdRef.current = notificationId;
+
+      const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+      console.log(`[Notification ${source}] payload:`, data);
+
+      const target = resolveNotificationRoute(data);
+      if (!isLoading && session) {
+        navigateToTarget(target);
+      } else {
+        pendingRouteRef.current = target;
+      }
+    },
+    [isLoading, session, navigateToTarget],
+  );
+
+  // MODUL 6: Siklus hidup notifikasi (Foreground, Background Tap, Cold-Start) & Deep Linking
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    // 1. Penanganan Cold-Start (aplikasi dibuka dari kondisi tertutup/killed via notifikasi)
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      handleNotificationResponse(response, 'cold-start');
+    });
+
+    // 2. Pendengar kedatangan notifikasi di Latar Depan (Foreground)
+    const notificationListener = Notifications.addNotificationReceivedListener((notification) => {
+      console.log('[Notification foreground] received:', notification.request.content);
+    });
+
+    // 3. Pendengar interaksi ketukan notifikasi di baki sistem (Background / Foreground tap)
+    const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
+      handleNotificationResponse(response, 'tap');
+    });
+
+    // 4. Pembersihan langganan agar tidak terjadi memory leak / zombie listener
+    return () => {
+      notificationListener.remove();
+      responseListener.remove();
+    };
+  }, [handleNotificationResponse]);
+
+  // Eksekusi deep-link tertunda setelah sesi autentikasi siap
+  useEffect(() => {
+    if (isLoading || !session || !pendingRouteRef.current) return;
+    const inAuthGroup = (segments[0] as string) === '(auth)';
+    if (inAuthGroup) return;
+
+    const target = pendingRouteRef.current;
+    pendingRouteRef.current = null;
+    navigateToTarget(target);
+  }, [isLoading, session, segments, navigateToTarget]);
 
   // TUGAS 4: Route Protection Guards
   useEffect(() => {
@@ -37,7 +113,7 @@ function RootLayoutNav() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#78350f" />
+        <ActivityIndicator size="large" color="#3D1700" />
         <Text style={styles.loadingText}>Memeriksa status autentikasi...</Text>
       </View>
     );
@@ -49,11 +125,12 @@ function RootLayoutNav() {
       <Stack
         screenOptions={{
           headerStyle: {
-            backgroundColor: '#78350f',
+            backgroundColor: '#2E1508',
           },
           headerTintColor: '#ffffff',
           headerTitleStyle: {
-            fontWeight: 'bold',
+            fontWeight: '800',
+            fontSize: 16,
           },
           headerTitleAlign: 'center',
         }}
@@ -67,22 +144,27 @@ function RootLayoutNav() {
         <Stack.Screen
           name="index"
           options={{
-            title: "Katalog Kecap Mringin",
+            headerShown: false,
           }}
         />
         <Stack.Screen
           name="details"
           options={{
-            title: "Detail Produk",
-            headerBackTitle: "Kembali",
+            headerShown: false,
           }}
         />
         {/* TUGAS 1: halaman data dari External API (Apify) */}
         <Stack.Screen
           name="market"
           options={{
-            title: "Produk Kecap Mringin",
-            headerBackTitle: "Kembali",
+            headerShown: false,
+          }}
+        />
+        {/* Riwayat Pesanan */}
+        <Stack.Screen
+          name="orders"
+          options={{
+            headerShown: false,
           }}
         />
         {/* MODUL 5: Kamera Dokumentasi Sales & Catatan Bon */}
@@ -133,6 +215,14 @@ function RootLayoutNav() {
             headerBackTitle: "Kembali",
           }}
         />
+        {/* MODUL 6 Tugas 3: Pengujian push jarak jauh via Expo Push API */}
+        <Stack.Screen
+          name="push-test"
+          options={{
+            title: "Uji Push Jarak Jauh",
+            headerBackTitle: "Kembali",
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );
@@ -149,14 +239,14 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
-    backgroundColor: '#fef3c7',
+    backgroundColor: '#F8F6F1',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 12,
   },
   loadingText: {
     fontSize: 14,
-    color: '#78350f',
-    fontWeight: '600',
+    color: '#3D1700',
+    fontWeight: '700',
   },
 });

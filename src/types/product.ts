@@ -1,4 +1,4 @@
-export type VariantType = "Manis" | "Asin" | "Inggris";
+export type VariantType = "Manis" | "Asin" | "Inggris" | "Pedas";
 export interface Product {
   readonly id: string;
   name: string;
@@ -7,4 +7,5 @@ export interface Product {
   inStock: boolean;
   stock: number;
   sizeMl?: number;
+  description?: string;
 }

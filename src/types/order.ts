@@ -1,3 +1,5 @@
+export type OrderStatus = "CONFIRMED" | "COMPLETED" | "CANCELLED" | "FAILED";
+
 export interface OrderRequest {
   productId: string;
   productName: string;
@@ -8,14 +10,17 @@ export interface OrderRequest {
 
 export interface OrderReceipt {
   orderId: string;
+  userId?: string;
   productName: string;
   quantity: number;
   remainingStock: number;
   subtotal: number;
   discountAmount: number;
   finalPrice: number;
-  status: "CONFIRMED" | "FAILED";
+  status: OrderStatus;
   timestamp: string;
+  createdAt?: string;
+  notes?: string;
 }
 
 export interface PromoDiscount {
@@ -23,4 +28,3 @@ export interface PromoDiscount {
   discountPercent: number;
   description: string;
 }
-

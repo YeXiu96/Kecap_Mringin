@@ -1,20 +1,43 @@
-import { ProductCard } from "@/components/productCard";
-import { productData } from "@/constants/productData";
-import { Product } from "@/types/product";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Text, TextInput, View } from "react-native";
+import { AppTheme } from "@/constants/appTheme";
+import { productData } from "@/constants/productData";
+import { ProductCard } from "@/components/productCard";
+import { Product } from "@/types/product";
 
-export function ProductCatalog() {
+interface ProductCatalogProps {
+  searchQuery?: string;
+  selectedCategory?: string;
+  onSelectCategory?: (category: string) => void;
+}
+
+export function ProductCatalog({
+  searchQuery = "",
+  selectedCategory: controlledCategory,
+  onSelectCategory: setControlledCategory,
+}: ProductCatalogProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
+  const [localCategory, setLocalCategory] = useState("Semua Varian");
+  const [sortOption, setSortOption] = useState<"DEFAULT" | "CHEAPEST" | "EXPENSIVE">("DEFAULT");
+
+  const activeCategory = controlledCategory || localCategory;
+  const setActiveCategory = setControlledCategory || setLocalCategory;
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setProducts([...productData]);
       setLoading(false);
-    }, 800);
+    }, 300);
     return () => clearTimeout(timer);
   }, []);
 
@@ -24,52 +47,99 @@ export function ProductCatalog() {
     }, []),
   );
 
-  const filtered = products.filter((p) =>
-    p.name.toLowerCase().includes(query.toLowerCase()),
-  );
+  const categories = ["Semua Varian", "Manis", "Asin", "Inggris", "Pedas"];
+
+  let filtered = products.filter((p) => {
+    const matchesSearch =
+      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.variant.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase()));
+
+    const matchesCategory =
+      activeCategory === "Semua Varian" ||
+      p.variant.toLowerCase() === activeCategory.toLowerCase() ||
+      (activeCategory === "Pedas" && p.name.toLowerCase().includes("pedas"));
+
+    return matchesSearch && matchesCategory;
+  });
+
+  if (sortOption === "CHEAPEST") {
+    filtered = [...filtered].sort((a, b) => a.price - b.price);
+  } else if (sortOption === "EXPENSIVE") {
+    filtered = [...filtered].sort((a, b) => b.price - a.price);
+  }
+
+  const toggleSort = () => {
+    if (sortOption === "DEFAULT") setSortOption("CHEAPEST");
+    else if (sortOption === "CHEAPEST") setSortOption("EXPENSIVE");
+    else setSortOption("DEFAULT");
+  };
+
+  const sortLabel =
+    sortOption === "CHEAPEST"
+      ? "Termurah"
+      : sortOption === "EXPENSIVE"
+        ? "Termahal"
+        : "Urutkan";
 
   if (loading) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", paddingVertical: 50 }}>
-        <ActivityIndicator size="large" color="#78350f" />
-        <Text style={{ marginTop: 12, color: "#78350f", fontWeight: "600" }}>
-          Memuat produk...
-        </Text>
+      <View style={s.centerBox}>
+        <ActivityIndicator size="large" color="#2E1508" />
+        <Text style={s.loadingText}>Menyiapkan katalog pilihan...</Text>
       </View>
     );
   }
 
   return (
-    <View style={{ flex: 1 }}>
-      <TextInput
-        placeholder="Cari produk kecap..."
-        placeholderTextColor="#9ca3af"
-        value={query}
-        onChangeText={setQuery}
-        style={{
-          backgroundColor: "#ffffff",
-          borderWidth: 1,
-          borderColor: "#e5e7eb",
-          borderRadius: 10,
-          paddingHorizontal: 14,
-          paddingVertical: 10,
-          fontSize: 15,
-          color: "#451a03",
-          marginBottom: 14,
-        }}
-      />
+    <View style={s.container}>
+      <View style={s.filterSortRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.pillsScroll}
+        >
+          {categories.map((cat) => {
+            const isActive = activeCategory === cat;
+            return (
+              <Pressable
+                key={cat}
+                onPress={() => setActiveCategory(cat)}
+                style={[s.catPill, isActive && s.catPillActive]}
+              >
+                <Text style={[s.catText, isActive && s.catTextActive]}>{cat}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <Pressable onPress={toggleSort} style={s.sortBtn}>
+          <Text style={s.sortIcon}>≡</Text>
+          <Text style={s.sortText}>{sortLabel} ▾</Text>
+        </Pressable>
+      </View>
+
       <FlatList
+        key="mobile-grid-2"
         data={filtered}
+        numColumns={2}
+        scrollEnabled={false}
+        columnWrapperStyle={s.columnWrapper}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <ProductCard item={item} />}
-        contentContainerStyle={{ paddingBottom: 40 }}
+        renderItem={({ item }) => (
+          <View style={s.gridItem}>
+            <ProductCard item={item} />
+          </View>
+        )}
+        contentContainerStyle={s.listContent}
+        showsVerticalScrollIndicator={false}
         ListEmptyComponent={
-          <View style={{ alignItems: "center", marginTop: 40 }}>
-            <Text style={{ fontSize: 16, color: "#78350f", fontWeight: "600" }}>
-              Produk tidak ditemukan
-            </Text>
-            <Text style={{ fontSize: 13, color: "#6b7280", marginTop: 4 }}>
-              Coba cari dengan kata kunci lain.
+          <View style={s.emptyBox}>
+            <Text style={s.emptyIcon}>🥫</Text>
+            <Text style={s.emptyTitle}>Produk Tidak Ditemukan</Text>
+            <Text style={s.emptyDesc}>
+              Tidak ada produk pada kategori &quot;{activeCategory}&quot;
+              {searchQuery ? ` dengan kata kunci "${searchQuery}"` : ""}.
             </Text>
           </View>
         }
@@ -77,3 +147,106 @@ export function ProductCatalog() {
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  filterSortRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+    gap: 8,
+  },
+  pillsScroll: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  catPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: AppTheme.radius.pill,
+    backgroundColor: "#FAF6EF",
+    borderWidth: 1,
+    borderColor: "#EAE2D5",
+  },
+  catPillActive: {
+    backgroundColor: "#2E1508",
+    borderColor: "#2E1508",
+  },
+  catText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#78716C",
+  },
+  catTextActive: {
+    color: "#FFFFFF",
+    fontWeight: "800",
+  },
+  sortBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#FAF6EF",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: AppTheme.radius.pill,
+    borderWidth: 1,
+    borderColor: "#EAE2D5",
+  },
+  sortIcon: {
+    fontSize: 14,
+    color: "#2E1508",
+  },
+  sortText: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#2E1508",
+  },
+  listContent: {
+    paddingBottom: 20,
+  },
+  columnWrapper: {
+    gap: 12,
+    justifyContent: "flex-start",
+    marginBottom: 12,
+  },
+  gridItem: {
+    flex: 1,
+    maxWidth: "48.5%",
+  },
+  centerBox: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingVertical: 40,
+  },
+  loadingText: {
+    marginTop: 12,
+    color: "#78716C",
+    fontWeight: "700",
+    fontSize: 13,
+  },
+  emptyBox: {
+    alignItems: "center",
+    marginTop: 32,
+    paddingHorizontal: 20,
+  },
+  emptyIcon: {
+    fontSize: 40,
+    marginBottom: 8,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: "#2E1508",
+    marginBottom: 4,
+  },
+  emptyDesc: {
+    fontSize: 13,
+    color: "#78716C",
+    textAlign: "center",
+    lineHeight: 18,
+  },
+});

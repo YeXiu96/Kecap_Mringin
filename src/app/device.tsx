@@ -17,6 +17,7 @@ TABLE OF CONTENTS
 */
 
 // 1.1 IMPORTS SECTION
+import { ScreenShell } from "@/components/ScreenShell";
 import {
   isGlobalHapticsEnabled,
   setGlobalHapticsEnabled,
@@ -132,11 +133,10 @@ export default function DeviceScreen() {
 
   // 2.3 MAIN RENDER SECTION
   return (
-    // 3.1 MAIN VIEW COMPONENT
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* 4.1 PAGE TITLE */}
-      <Text style={styles.title}>Info Perangkat & Akses Ekstra</Text>
-      <Text style={styles.subtitle}>
+    <ScreenShell>
+      {/* 3.1 MAIN VIEW COMPONENT */}
+      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        <Text style={styles.subtitle}>
         Integrasi library Expo Device Access di luar modul: expo-device, expo-haptics, dan
         expo-sharing untuk mendukung operasional sales Kecap Mringin.
       </Text>
@@ -257,7 +257,8 @@ export default function DeviceScreen() {
           untuk membagikan lampiran ke WhatsApp atau aplikasi admin.
         </Text>
       </View>
-    </ScrollView>
+      </ScrollView>
+    </ScreenShell>
   );
 }
 
@@ -265,35 +266,31 @@ export default function DeviceScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#F8F6F1",
   },
   content: {
-    padding: 20,
+    padding: 16,
     paddingBottom: 40,
-    gap: 16,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#78350f",
+    gap: 14,
   },
   subtitle: {
     fontSize: 13,
-    color: "#78350f",
+    color: "#6A625B",
     lineHeight: 19,
-    marginTop: -8,
   },
   card: {
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
     padding: 16,
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
     elevation: 2,
     gap: 10,
   },
   cardTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#451a03",
+    fontSize: 15,
+    fontWeight: "900",
+    color: "#2E1508",
     marginBottom: 4,
   },
   infoRow: {
@@ -301,17 +298,17 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     borderBottomWidth: 1,
-    borderBottomColor: "#f3f4f6",
+    borderBottomColor: "#F0EBE1",
     paddingBottom: 6,
   },
   infoLabel: {
     fontSize: 13,
-    color: "#6b7280",
+    color: "#6A625B",
     fontWeight: "600",
   },
   infoValue: {
     fontSize: 13,
-    color: "#111827",
+    color: "#1C1917",
     fontWeight: "700",
     textAlign: "right",
     flexShrink: 1,
@@ -321,20 +318,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#fffbeb",
+    backgroundColor: "#FCFAF6",
     borderWidth: 1,
-    borderColor: "#fde68a",
-    borderRadius: 10,
+    borderColor: "#E8E2D5",
+    borderRadius: 12,
     padding: 12,
   },
   switchLabel: {
     fontSize: 14,
-    fontWeight: "700",
-    color: "#78350f",
+    fontWeight: "800",
+    color: "#2E1508",
   },
   switchSub: {
     fontSize: 11,
-    color: "#92400e",
+    color: "#6A625B",
     marginTop: 2,
   },
   buttonGrid: {
@@ -344,44 +341,46 @@ const styles = StyleSheet.create({
   },
   hapticBtn: {
     width: "48%",
-    backgroundColor: "#78350f",
-    paddingVertical: 10,
-    borderRadius: 8,
+    backgroundColor: "#2E1508",
+    paddingVertical: 11,
+    borderRadius: 12,
     alignItems: "center",
   },
   hapticBtnText: {
-    color: "#ffffff",
+    color: "#FFFFFF",
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "800",
   },
   selectionBtn: {
-    backgroundColor: "#b45309",
-    paddingVertical: 10,
-    borderRadius: 8,
+    backgroundColor: "#C2410C",
+    paddingVertical: 11,
+    borderRadius: 12,
     alignItems: "center",
   },
   selectionBtnText: {
-    color: "#ffffff",
+    color: "#FFFFFF",
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "800",
   },
   logBox: {
-    backgroundColor: "#f3f4f6",
-    borderRadius: 8,
+    backgroundColor: "#FCFAF6",
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
+    borderRadius: 10,
     padding: 10,
   },
   logText: {
     fontSize: 12,
-    color: "#374151",
+    color: "#1C1917",
     fontWeight: "600",
   },
   shareStatus: {
     fontSize: 14,
-    color: "#374151",
+    color: "#1C1917",
   },
   shareDesc: {
     fontSize: 12,
-    color: "#6b7280",
+    color: "#6A625B",
     lineHeight: 18,
   },
 });

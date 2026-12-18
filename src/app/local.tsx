@@ -2,6 +2,7 @@ import * as Notifications from "expo-notifications";
 import { useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScreenShell } from "@/components/ScreenShell";
 import {
   CHANNELS,
   ensureAndroidChannelsAsync,
@@ -111,11 +112,11 @@ export default function LocalNotificationScreen() {
   };
 
   return (
-    <ScrollView style={s.screen} contentContainerStyle={s.content}>
-      <Text style={s.title}>Pengingat Toko</Text>
-      <Text style={s.subtitle}>
-        Notifikasi lokal dibuat oleh HP sendiri, tanpa server dan tanpa internet.
-      </Text>
+    <ScreenShell>
+      <ScrollView style={s.screen} contentContainerStyle={s.content}>
+        <Text style={s.subtitle}>
+          Notifikasi lokal dibuat oleh HP sendiri, tanpa server dan tanpa internet.
+        </Text>
 
       <View style={s.card}>
         <Text style={s.cardTitle}>Instan & Tertunda</Text>
@@ -157,8 +158,9 @@ export default function LocalNotificationScreen() {
             </View>
           ))
         )}
-      </View>
-    </ScrollView>
+        </View>
+      </ScrollView>
+    </ScreenShell>
   );
 }
 
@@ -181,29 +183,56 @@ function Stepper(props: { label: string; value: number; step?: number; onChange:
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#fef3c7" },
-  content: { padding: 20, paddingBottom: 40, gap: 14 },
-  title: { fontSize: 22, fontWeight: "800", color: "#451a03" },
-  subtitle: { fontSize: 13, color: "#78350f", marginTop: -8 },
-  card: { backgroundColor: "#fff", borderRadius: 14, padding: 16, gap: 10, elevation: 2 },
-  cardTitle: { fontSize: 15, fontWeight: "700", color: "#451a03" },
-  btn: { paddingVertical: 12, borderRadius: 10, alignItems: "center" },
-  btnPrimary: { backgroundColor: "#78350f" },
-  btnSecondary: { backgroundColor: "#b45309" },
-  btnText: { color: "#fff", fontWeight: "700" },
+  screen: { flex: 1, backgroundColor: "#F8F6F1" },
+  content: { padding: 16, paddingBottom: 40, gap: 14 },
+  subtitle: { fontSize: 13, color: "#6A625B", lineHeight: 19 },
+  card: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    padding: 16,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
+    shadowColor: "#2A1805",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  cardTitle: { fontSize: 15, fontWeight: "800", color: "#2E1508" },
+  btn: { paddingVertical: 13, borderRadius: 14, alignItems: "center" },
+  btnPrimary: { backgroundColor: "#2E1508" },
+  btnSecondary: { backgroundColor: "#C2410C" },
+  btnText: { color: "#FFFFFF", fontWeight: "800", fontSize: 13 },
   timeRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "center", gap: 10 },
-  colon: { fontSize: 24, fontWeight: "800", color: "#451a03", marginBottom: 6 },
+  colon: { fontSize: 24, fontWeight: "900", color: "#2E1508", marginBottom: 6 },
   stepper: { alignItems: "center", gap: 4 },
-  stepLabel: { fontSize: 11, color: "#6b7280", fontWeight: "600" },
+  stepLabel: { fontSize: 11, color: "#6A625B", fontWeight: "700" },
   stepRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  stepBtn: { width: 34, height: 34, borderRadius: 8, backgroundColor: "#fde68a", alignItems: "center", justifyContent: "center" },
-  stepBtnText: { fontSize: 18, fontWeight: "800", color: "#78350f" },
-  stepValue: { fontSize: 22, fontWeight: "800", color: "#451a03", minWidth: 34, textAlign: "center" },
-  mono: { fontFamily: Platform.OS === "ios" ? "Courier" : "monospace", fontSize: 10, color: "#6b7280" },
-  empty: { color: "#6b7280", fontSize: 13 },
-  row: { flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: 1, borderTopColor: "#f3f4f6", paddingTop: 10 },
-  rowTitle: { fontWeight: "700", color: "#451a03" },
-  rowMeta: { fontSize: 12, color: "#6b7280", marginTop: 2 },
-  cancelBtn: { backgroundColor: "#fee2e2", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
-  cancelText: { color: "#991b1b", fontWeight: "700", fontSize: 12 },
+  stepBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#F2ECE1",
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepBtnText: { fontSize: 18, fontWeight: "800", color: "#2E1508" },
+  stepValue: { fontSize: 22, fontWeight: "900", color: "#2E1508", minWidth: 34, textAlign: "center" },
+  mono: { fontFamily: Platform.OS === "ios" ? "Courier" : "monospace", fontSize: 10, color: "#9E978E" },
+  empty: { color: "#6A625B", fontSize: 13 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: 1, borderTopColor: "#F0EBE1", paddingTop: 10 },
+  rowTitle: { fontWeight: "800", color: "#2E1508" },
+  rowMeta: { fontSize: 12, color: "#6A625B", marginTop: 2 },
+  cancelBtn: {
+    backgroundColor: "#FFF1F2",
+    borderWidth: 1,
+    borderColor: "#FFE4E6",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  cancelText: { color: "#E11D48", fontWeight: "800", fontSize: 12 },
 });

@@ -22,6 +22,7 @@ TABLE OF CONTENTS
 */
 
 // 1.1 IMPORTS SECTION
+import { ScreenShell } from "@/components/ScreenShell";
 import { showAppAlert, triggerImpact, triggerNotification } from "@/utils/haptics";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
@@ -156,14 +157,13 @@ export default function LocationScreen() {
 
   // 2.3 MAIN RENDER SECTION
   return (
-    // 3.1 MAIN VIEW COMPONENT
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* 4.1 PAGE TITLE */}
-      <Text style={styles.title}>Lokasi Mitra & GPS Sales</Text>
-      <Text style={styles.subtitle}>
-        Catat titik koordinat GPS kunjungan sales dan estimasi jarak pengiriman dari{" "}
-        {FACTORY_COORDS.name}.
-      </Text>
+    <ScreenShell>
+      {/* 3.1 MAIN VIEW COMPONENT */}
+      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        <Text style={styles.subtitle}>
+          Catat titik koordinat GPS kunjungan sales dan estimasi jarak pengiriman dari{" "}
+          {FACTORY_COORDS.name}.
+        </Text>
 
       {/* 4.2 OUTLET NAME INPUT & GET LOCATION BUTTON */}
       <View style={styles.actionCard}>
@@ -257,7 +257,8 @@ export default function LocationScreen() {
           ))}
         </View>
       )}
-    </ScrollView>
+      </ScrollView>
+    </ScreenShell>
   );
 }
 
@@ -265,52 +266,48 @@ export default function LocationScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#F8F6F1",
   },
   content: {
-    padding: 20,
+    padding: 16,
     paddingBottom: 40,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#78350f",
-    marginBottom: 6,
   },
   subtitle: {
     fontSize: 13,
-    color: "#78350f",
+    color: "#6A625B",
     lineHeight: 19,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   actionCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
     padding: 16,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
     elevation: 2,
     gap: 10,
   },
   inputLabel: {
     fontSize: 11,
-    fontWeight: "700",
-    color: "#78350f",
-    letterSpacing: 0.5,
+    fontWeight: "800",
+    color: "#6A625B",
+    letterSpacing: 0.6,
   },
   textInput: {
-    borderWidth: 1,
-    borderColor: "#d1d5db",
-    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: "#E8E2D5",
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: "#1f2937",
-    backgroundColor: "#f9fafb",
+    color: "#1C1917",
+    backgroundColor: "#FCFAF6",
   },
   button: {
-    backgroundColor: "#78350f",
+    backgroundColor: "#2E1508",
     paddingVertical: 14,
-    borderRadius: 10,
+    borderRadius: 14,
     alignItems: "center",
     marginTop: 4,
   },
@@ -323,65 +320,65 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   buttonText: {
-    color: "#ffffff",
-    fontWeight: "700",
+    color: "#FFFFFF",
+    fontWeight: "800",
     fontSize: 14,
   },
   statusPill: {
     alignSelf: "flex-start",
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#F2ECE1",
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 8,
   },
   statusPillText: {
     fontSize: 11,
-    fontWeight: "700",
-    color: "#92400e",
+    fontWeight: "800",
+    color: "#2E1508",
   },
   result: {
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
     padding: 16,
     elevation: 2,
     borderWidth: 1,
-    borderColor: "#fde68a",
+    borderColor: "#E8E2D5",
     marginBottom: 16,
   },
   resultHeader: {
     fontSize: 16,
-    fontWeight: "800",
-    color: "#451a03",
+    fontWeight: "900",
+    color: "#2E1508",
     marginBottom: 10,
   },
   label: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#6b7280",
+    fontWeight: "700",
+    color: "#6A625B",
     marginTop: 8,
   },
   value: {
     fontSize: 16,
-    fontWeight: "700",
-    color: "#111827",
+    fontWeight: "800",
+    color: "#1C1917",
     marginTop: 2,
   },
   distanceValue: {
     fontSize: 16,
-    fontWeight: "800",
-    color: "#16a34a",
+    fontWeight: "900",
+    color: "#0D9488",
     marginTop: 2,
   },
   secondaryButton: {
-    backgroundColor: "#b45309",
-    paddingVertical: 12,
-    borderRadius: 10,
+    backgroundColor: "#C2410C",
+    paddingVertical: 13,
+    borderRadius: 14,
     alignItems: "center",
     marginTop: 16,
   },
   secondaryButtonText: {
-    color: "#ffffff",
-    fontWeight: "700",
+    color: "#FFFFFF",
+    fontWeight: "800",
     fontSize: 14,
   },
   historySection: {
@@ -389,13 +386,15 @@ const styles = StyleSheet.create({
   },
   historyTitle: {
     fontSize: 15,
-    fontWeight: "800",
-    color: "#78350f",
+    fontWeight: "900",
+    color: "#2E1508",
   },
   historyCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
     padding: 14,
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
     elevation: 1,
   },
   historyHeader: {
@@ -406,27 +405,27 @@ const styles = StyleSheet.create({
   },
   historyOutlet: {
     fontSize: 15,
-    fontWeight: "700",
-    color: "#451a03",
+    fontWeight: "800",
+    color: "#2E1508",
     flex: 1,
   },
   historyBadge: {
     fontSize: 10,
-    fontWeight: "700",
-    color: "#78350f",
-    backgroundColor: "#fef3c7",
+    fontWeight: "800",
+    color: "#C2410C",
+    backgroundColor: "#FFEDD5",
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   historyCoord: {
     fontSize: 13,
-    color: "#374151",
+    color: "#1C1917",
     fontWeight: "600",
   },
   historyMeta: {
     fontSize: 11,
-    color: "#6b7280",
+    color: "#6A625B",
     marginTop: 4,
   },
 });

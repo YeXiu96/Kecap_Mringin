@@ -1,20 +1,25 @@
 import React, { useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  Alert,
-  ScrollView,
-  TextInput,
   ActivityIndicator,
-  Platform,
+  Alert,
+  Image,
   Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
   Switch,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
+import { AppTheme } from "@/constants/appTheme";
+import { getProductImage } from "@/constants/productImages";
 import { productData } from "@/constants/productData";
+import { useAuth } from "@/context/AuthContext";
+import { saveOrder } from "@/services/orderHistoryService";
 import { processOrderTransaction, validatePromoCode } from "@/services/orderService";
 import { OrderReceipt, PromoDiscount } from "@/types/order";
 import {
@@ -24,7 +29,6 @@ import {
   triggerSelection,
 } from "@/utils/haptics";
 
-// Helper agar Alert bekerja di Mobile maupun Web
 function showAlert(title: string, message: string, onOk?: () => void) {
   if (Platform.OS === "web") {
     if (typeof window !== "undefined") {
@@ -37,7 +41,7 @@ function showAlert(title: string, message: string, onOk?: () => void) {
 }
 
 export default function ProductDetailScreen() {
-  // Mengambil parameter dari route menggunakan hook useLocalSearchParams (Modul 2)
+  const { user } = useAuth();
   const params = useLocalSearchParams<{
     id?: string;
     name?: string;
@@ -58,7 +62,6 @@ export default function ProductDetailScreen() {
         : 5;
   const numericPrice = params.price ? Number(params.price) : 15000;
 
-  // State untuk interaktivitas Pemesanan & Stok (Modul 1 & 3)
   const [currentStock, setCurrentStock] = useState(initialStock);
   const [quantity, setQuantity] = useState(1);
   const [promoInput, setPromoInput] = useState("");
@@ -79,7 +82,6 @@ export default function ProductDetailScreen() {
 
   const isAvailable = currentStock > 0;
 
-  // 1. Menerapkan router.back() dan router.canGoBack() (Materi Modul 2)
   const handleBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -88,26 +90,18 @@ export default function ProductDetailScreen() {
     }
   };
 
-  // ==========================================================================
-  // MODUL 3: PEMANGGILAN PROMISE DENGAN .then() DAN .catch() (Fitur Validasi Promo)
-  // Memanggil validatePromoCode() yang menggunakan new Promise((resolve, reject))
-  // ==========================================================================
   const handleCheckPromo = () => {
     setCheckingPromo(true);
-
-    // Pemanggilan fungsi Promise custom menggunakan .then() dan .catch()
     validatePromoCode(promoInput)
       .then((promoResult) => {
-        // Callback .then() dieksekusi jika Promise menghasilkan resolve()
         setAppliedPromo(promoResult);
         triggerNotification(Haptics.NotificationFeedbackType.Success, hapticsEnabled);
         showAlert(
-          "Promo Berhasil Digunakan! 🎉",
-          `${promoResult.description}\nPotongan diskon ${promoResult.discountPercent}% berhasil diterapkan.`,
+          "Promo Berhasil! 🎉",
+          `${promoResult.description}\nPotongan diskon ${promoResult.discountPercent}% diterapkan.`,
         );
       })
       .catch((error: Error) => {
-        // Callback .catch() dieksekusi jika Promise menghasilkan reject()
         setAppliedPromo(null);
         triggerNotification(Haptics.NotificationFeedbackType.Error, hapticsEnabled);
         showAlert("Promo Gagal ❌", error.message);
@@ -117,17 +111,11 @@ export default function ProductDetailScreen() {
       });
   };
 
-  // ==========================================================================
-  // MODUL 3: PEMANGGILAN ASYNC FUNCTION & CHAINING .then().then() (Pemesanan)
-  // Jika stok mencukupi -> resolve() & stok berkurang
-  // Jika pesanan melebihi stok atau stok habis -> reject() & ditangkap .catch()
-  // ==========================================================================
   const handleOrder = () => {
     setOrderError(null);
     setOrderReceipt(null);
     setIsProcessingOrder(true);
 
-    // 1. Memanggil Custom Async Function
     processOrderTransaction({
       productId: params.id || "1",
       productName: params.name || "Kecap Mringin",
@@ -135,36 +123,21 @@ export default function ProductDetailScreen() {
       unitPrice: numericPrice,
       promoCode: appliedPromo?.code,
     })
-      // 2. Chaining .then() Pertama: Update sisa stok & format data struk yang di-resolve
       .then((receipt) => {
         setCurrentStock(receipt.remainingStock);
         setOrderReceipt(receipt);
-        const diskonInfo = receipt.discountAmount > 0
-          ? `\nDiskon: -Rp ${receipt.discountAmount.toLocaleString("id-ID")}`
-          : "";
-        return (
-          `ID Pesanan: ${receipt.orderId}\n` +
-          `Produk: ${receipt.productName} (${receipt.quantity} botol)\n` +
-          `Sisa Stok: ${receipt.remainingStock} botol\n` +
-          `Subtotal: Rp ${receipt.subtotal.toLocaleString("id-ID")}` +
-          diskonInfo + "\n" +
-          `Total Bayar: Rp ${receipt.finalPrice.toLocaleString("id-ID")}\n` +
-          `Waktu: ${receipt.timestamp}\n` +
-          `Status: ${receipt.status}`
-        );
+        saveOrder(receipt, user?.id);
+        return receipt;
       })
-      // 3. Chaining .then() Kedua: Menampilkan hasil struk ke Modal antarmuka pengguna
-      .then((_formattedReceipt) => {
+      .then(() => {
         setOrderError(null);
         triggerNotification(Haptics.NotificationFeedbackType.Success, hapticsEnabled);
       })
-      // 4. .catch(): Menangkap reject() saat pesanan melebihi stok atau stok habis
       .catch((err: Error) => {
         setOrderReceipt(null);
         setOrderError(err.message);
         triggerNotification(Haptics.NotificationFeedbackType.Error, hapticsEnabled);
       })
-      // 5. .finally(): Reset state loading saat Promise selesai
       .finally(() => {
         setIsProcessingOrder(false);
       });
@@ -172,531 +145,632 @@ export default function ProductDetailScreen() {
 
   const calculatedSubtotal = quantity * numericPrice;
   const discountVal = appliedPromo ? (calculatedSubtotal * appliedPromo.discountPercent) / 100 : 0;
-  const grandTotal = calculatedSubtotal - discountVal;
+  const grandTotal = Math.max(0, calculatedSubtotal - discountVal);
 
   return (
-    <ScrollView style={detailStyles.container} contentContainerStyle={detailStyles.contentContainer}>
-      {/* Tombol Back (Modul 2) */}
-      <Pressable onPress={handleBack} style={detailStyles.backButton}>
-        <Text style={detailStyles.backButtonText}>← Kembali</Text>
-      </Pressable>
-
-      <Text style={detailStyles.pageTitle}>Detail Produk</Text>
-
-      {/* Card Info Produk (Modul 1 & 2) */}
-      <View style={detailStyles.card}>
-        <Text style={detailStyles.title}>
-          {params.name || "Kecap Mringin"} {params.sizeMl ? `(${params.sizeMl}ml)` : ""}
-        </Text>
-
-        <View style={detailStyles.badgeContainer}>
-          <Text
-            style={[
-              detailStyles.badge,
-              {
-                backgroundColor: isAvailable ? "#ea580c" : "#9ca3af",
-                color: "#ffffff",
-              },
-            ]}
-          >
-            {isAvailable ? `Tersedia • Stok: ${currentStock} botol` : "Stok Habis (0 botol)"}
-          </Text>
-          <Text style={detailStyles.variantText}>
-            Varian: <Text style={{ fontWeight: "700" }}>{params.variant || "-"}</Text>
-          </Text>
-        </View>
-
-        <Text style={detailStyles.price}>
-          Rp {numericPrice.toLocaleString("id-ID")}
-        </Text>
-
-        <View style={detailStyles.divider} />
-
-        <Text style={detailStyles.sectionTitle}>Deskripsi Produk</Text>
-        <Text style={detailStyles.description}>
-          Kecap Mringin diolah secara tradisional menggunakan kedelai hitam berkualitas tinggi dan rempah-rempah pilihan Nusantara. Memberikan cita rasa gurih, manis legit alami, dan aroma sedap untuk masakan keluarga Anda.
-        </Text>
-      </View>
-
-      {/* ================================================================== */}
-      {/* CARD KELOLA PESANAN & ASYNCHRONOUS DEMO (MODUL 3) */}
-      {/* ================================================================== */}
-      <View style={detailStyles.card}>
-        <Text style={detailStyles.sectionTitle}>Atur Pemesanan (Modul 3 Async)</Text>
-
-        {/* Counter Kuantitas */}
-        <View style={detailStyles.quantityRow}>
-          <Text style={detailStyles.label}>Jumlah Botol:</Text>
-          <View style={detailStyles.counterBox}>
-            <Pressable
-              onPress={() => {
-                triggerSelection(hapticsEnabled);
-                setQuantity((q) => Math.max(1, q - 1));
-              }}
-              style={detailStyles.counterBtn}
-            >
-              <Text style={detailStyles.counterBtnText}>−</Text>
-            </Pressable>
-            <Text style={detailStyles.quantityText}>{quantity}</Text>
-            <Pressable
-              onPress={() => {
-                triggerSelection(hapticsEnabled);
-                setQuantity((q) => q + 1);
-              }}
-              style={detailStyles.counterBtn}
-            >
-              <Text style={detailStyles.counterBtnText}>+</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Toggle Haptic Feedback (MODUL 5: expo-haptics) */}
-        <View style={detailStyles.switchRow}>
-          <View style={{ flex: 1, marginRight: 10 }}>
-            <Text style={detailStyles.switchLabel}>Getaran Haptik (expo-haptics)</Text>
-            <Text style={detailStyles.switchSub}>
-              {hapticsEnabled ? "Aktif saat tekan stepper, promo, & pesan" : "Getaran dimatikan"}
-            </Text>
-          </View>
-          <Switch
-            value={hapticsEnabled}
-            onValueChange={handleToggleHaptics}
-            trackColor={{ false: "#d1d5db", true: "#fbbf24" }}
-            thumbColor={hapticsEnabled ? "#78350f" : "#9ca3af"}
-          />
-        </View>
-
-        {/* Form Kupon Promo (Demonstrasi .resolve() & .reject()) */}
-        <Text style={[detailStyles.label, { marginTop: 12 }]}>
-          Kupon Promo (Coba: <Text style={{ fontWeight: "700", color: "#ea580c" }}>MRINGIN20</Text>):
-        </Text>
-        <View style={detailStyles.promoRow}>
-          <TextInput
-            placeholder="Masukkan kode promo..."
-            placeholderTextColor="#9ca3af"
-            value={promoInput}
-            onChangeText={setPromoInput}
-            autoCapitalize="characters"
-            style={detailStyles.promoInput}
-          />
-          <Pressable
-            onPress={handleCheckPromo}
-            disabled={checkingPromo}
-            style={detailStyles.promoButton}
-          >
-            {checkingPromo ? (
-              <ActivityIndicator color="#ffffff" size="small" />
-            ) : (
-              <Text style={detailStyles.promoButtonText}>Terapkan</Text>
-            )}
+    <View style={s.pageWrapper}>
+      <View style={s.mobileFrame}>
+        <View style={s.headerBar}>
+          <Pressable onPress={handleBack} style={s.backBtn}>
+            <Text style={s.backBtnText}>← Kembali</Text>
           </Pressable>
+          <Text style={s.headerTitle}>Detail Produk</Text>
+          <View style={{ width: 64 }} />
         </View>
 
-        {appliedPromo && (
-          <View style={detailStyles.appliedBadge}>
-            <Text style={detailStyles.appliedText}>
-              ✓ {appliedPromo.description} (-{appliedPromo.discountPercent}%)
-            </Text>
-          </View>
-        )}
-
-        {/* Ringkasan Total */}
-        <View style={detailStyles.summaryBox}>
-          <View style={detailStyles.summaryLine}>
-            <Text style={detailStyles.summaryLabel}>Subtotal ({quantity} item):</Text>
-            <Text style={detailStyles.summaryValue}>Rp {calculatedSubtotal.toLocaleString("id-ID")}</Text>
-          </View>
-          {discountVal > 0 && (
-            <View style={detailStyles.summaryLine}>
-              <Text style={[detailStyles.summaryLabel, { color: "#16a34a" }]}>Potongan Promo:</Text>
-              <Text style={[detailStyles.summaryValue, { color: "#16a34a" }]}>-Rp {discountVal.toLocaleString("id-ID")}</Text>
+        <ScrollView
+          style={s.scrollArea}
+          contentContainerStyle={s.contentContainer}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Hero Product Info Card */}
+          <View style={s.card}>
+            <View style={s.productHeroRow}>
+              <View style={s.heroIconBox}>
+                <Image
+                  source={getProductImage(
+                    (params.name || "").toLowerCase().includes("pedas") ? "pedas" : params.variant,
+                  )}
+                  style={s.heroImage}
+                  resizeMode="cover"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.productTitle}>{params.name || "Kecap Mringin"}</Text>
+                <View style={s.pillRow}>
+                  <View style={s.variantBadge}>
+                    <Text style={s.variantText}>{params.variant || "Tradisional"}</Text>
+                  </View>
+                  {params.sizeMl ? (
+                    <View style={s.sizeBadge}>
+                      <Text style={s.sizeText}>{params.sizeMl} ml</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
             </View>
-          )}
-          <View style={[detailStyles.summaryLine, { marginTop: 6, borderTopWidth: 1, borderTopColor: "#e5e7eb", paddingTop: 6 }]}>
-            <Text style={[detailStyles.summaryLabel, { fontWeight: "bold" }]}>Total Akhir:</Text>
-            <Text style={[detailStyles.summaryValue, { fontWeight: "bold", fontSize: 16, color: "#78350f" }]}>
-              Rp {grandTotal.toLocaleString("id-ID")}
+
+            <View style={s.stockPriceRow}>
+              <View style={[s.stockPill, isAvailable ? s.stockPillAvailable : s.stockPillEmpty]}>
+                <Text style={[s.stockPillText, isAvailable ? s.stockTextAvailable : s.stockTextEmpty]}>
+                  {isAvailable ? `● Tersedia (${currentStock} botol)` : "● Stok Habis"}
+                </Text>
+              </View>
+
+              <Text style={s.priceText}>Rp {numericPrice.toLocaleString("id-ID")}</Text>
+            </View>
+
+            <View style={s.divider} />
+
+            <Text style={s.descHeading}>Deskripsi Resep Warisan</Text>
+            <Text style={s.descBody}>
+              Kecap Mringin diolah secara turun-temurun menggunakan fermentasi alami kedelai hitam
+              premium khas Blitar dan gula kelapa organik. Menghadirkan rasa gurih, kental legit,
+              dan aroma wangi khas untuk masakan Nusantara.
             </Text>
           </View>
-        </View>
-      </View>
 
-      {/* Tombol Aksi Transaksi Async */}
-      <Pressable
-        onPress={handleOrder}
-        style={[
-          detailStyles.orderButton,
-          isProcessingOrder && detailStyles.disabledButton,
-        ]}
-        disabled={isProcessingOrder}
-      >
-        {isProcessingOrder ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <ActivityIndicator color="#ffffff" size="small" />
-            <Text style={detailStyles.orderButtonText}>Mengecek Stok & Memproses...</Text>
-          </View>
-        ) : (
-          <Text style={detailStyles.orderButtonText}>
-            Pesan Sekarang ({quantity} Botol)
-          </Text>
-        )}
-      </Pressable>
+          {/* Order Configuration Card */}
+          <View style={s.card}>
+            <Text style={s.sectionTitle}>Pengaturan Pemesanan</Text>
 
-      {/* MODAL POPUP UNTUK STRUK BERHASIL (.resolve) ATAU ERROR (.reject) */}
-      <Modal
-        visible={Boolean(orderReceipt || orderError)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setOrderReceipt(null);
-          setOrderError(null);
-        }}
-      >
-        <View style={detailStyles.modalOverlay}>
-          {orderReceipt && (
-            <View style={[detailStyles.modalContent, detailStyles.receiptCard]}>
-              <Text style={detailStyles.receiptTitle}>Struk Transaksi Berhasil! 🎉</Text>
-              <View style={detailStyles.divider} />
-              <Text style={detailStyles.receiptLine}>
-                No. Pesanan: <Text style={detailStyles.receiptBold}>{orderReceipt.orderId}</Text>
-              </Text>
-              <Text style={detailStyles.receiptLine}>
-                Produk:{" "}
-                <Text style={detailStyles.receiptBold}>
-                  {orderReceipt.productName} ({orderReceipt.quantity} botol)
-                </Text>
-              </Text>
-              <Text style={detailStyles.receiptLine}>
-                Sisa Stok Gudang:{" "}
-                <Text style={detailStyles.receiptBold}>{orderReceipt.remainingStock} botol</Text>
-              </Text>
-              <Text style={detailStyles.receiptLine}>
-                Subtotal: Rp {orderReceipt.subtotal.toLocaleString("id-ID")}
-              </Text>
-              {orderReceipt.discountAmount > 0 && (
-                <Text style={[detailStyles.receiptLine, { color: "#16a34a" }]}>
-                  Diskon: -Rp {orderReceipt.discountAmount.toLocaleString("id-ID")}
-                </Text>
-              )}
-              <Text style={[detailStyles.receiptLine, { fontSize: 16, marginTop: 4 }]}>
-                Total Bayar:{" "}
-                <Text style={[detailStyles.receiptBold, { color: "#15803d" }]}>
-                  Rp {orderReceipt.finalPrice.toLocaleString("id-ID")}
-                </Text>
-              </Text>
-              <Text style={detailStyles.receiptLine}>Waktu: {orderReceipt.timestamp}</Text>
-              <Text style={detailStyles.receiptLine}>
-                Status:{" "}
-                <Text style={{ color: "#16a34a", fontWeight: "bold" }}>{orderReceipt.status}</Text>
-              </Text>
-
-              <View style={detailStyles.modalButtonRow}>
-                <Pressable
-                  onPress={() => setOrderReceipt(null)}
-                  style={[detailStyles.backCatalogBtn, { flex: 1, backgroundColor: "#6b7280" }]}
-                >
-                  <Text style={detailStyles.backCatalogText}>Tutup</Text>
-                </Pressable>
+            <View style={s.quantityRow}>
+              <Text style={s.fieldLabel}>Jumlah Botol:</Text>
+              <View style={s.counterBox}>
                 <Pressable
                   onPress={() => {
-                    setOrderReceipt(null);
-                    router.replace("/");
+                    triggerSelection(hapticsEnabled);
+                    setQuantity((q) => Math.max(1, q - 1));
                   }}
-                  style={[detailStyles.backCatalogBtn, { flex: 1 }]}
+                  style={({ pressed }) => [s.counterBtn, pressed && s.counterBtnPressed]}
                 >
-                  <Text style={detailStyles.backCatalogText}>Kembali ke Katalog</Text>
+                  <Text style={s.counterBtnText}>−</Text>
+                </Pressable>
+                <Text style={s.quantityText}>{quantity}</Text>
+                <Pressable
+                  onPress={() => {
+                    triggerSelection(hapticsEnabled);
+                    setQuantity((q) => q + 1);
+                  }}
+                  style={({ pressed }) => [s.counterBtn, pressed && s.counterBtnPressed]}
+                >
+                  <Text style={s.counterBtnText}>+</Text>
                 </Pressable>
               </View>
             </View>
-          )}
 
-          {orderError && (
-            <View style={[detailStyles.modalContent, detailStyles.errorCard]}>
-              <Text style={detailStyles.errorCardTitle}>Transaksi Ditolak ⚠️</Text>
-              <Text style={detailStyles.errorCardText}>{orderError}</Text>
+            {/* Toggle Haptic Feedback (MODUL 5: expo-haptics) */}
+            <View style={s.switchRow}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={s.switchLabel}>Getaran Haptik (expo-haptics)</Text>
+                <Text style={s.switchSub}>
+                  {hapticsEnabled ? "Aktif saat tekan stepper, promo, & pesan" : "Getaran dimatikan"}
+                </Text>
+              </View>
+              <Switch
+                value={hapticsEnabled}
+                onValueChange={handleToggleHaptics}
+                trackColor={{ false: "#D6D3D1", true: "#F59E0B" }}
+                thumbColor={hapticsEnabled ? AppTheme.colors.primary : "#9E978E"}
+              />
+            </View>
+
+            <Text style={[s.fieldLabel, { marginTop: 14 }]}>
+              Kupon Promo (Coba:{" "}
+              <Text style={{ color: AppTheme.colors.accent, fontWeight: "800" }}>MRINGIN20</Text>):
+            </Text>
+            <View style={s.promoInputRow}>
+              <TextInput
+                placeholder="Masukkan kode promo..."
+                placeholderTextColor={AppTheme.colors.textMuted}
+                value={promoInput}
+                onChangeText={setPromoInput}
+                autoCapitalize="characters"
+                style={s.promoInput}
+              />
               <Pressable
-                onPress={() => setOrderError(null)}
-                style={detailStyles.errorCloseBtn}
+                onPress={handleCheckPromo}
+                disabled={checkingPromo}
+                style={({ pressed }) => [s.promoButton, pressed && s.promoButtonPressed]}
               >
-                <Text style={detailStyles.backCatalogText}>Mengerti</Text>
+                {checkingPromo ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={s.promoButtonText}>Terapkan</Text>
+                )}
               </Pressable>
             </View>
-          )}
-        </View>
-      </Modal>
-    </ScrollView>
+
+            {appliedPromo && (
+              <View style={s.appliedBadge}>
+                <Text style={s.appliedText}>
+                  ✓ {appliedPromo.description} (-{appliedPromo.discountPercent}%)
+                </Text>
+              </View>
+            )}
+
+            <View style={s.summaryBox}>
+              <View style={s.summaryLine}>
+                <Text style={s.summaryLabel}>Subtotal ({quantity} botol):</Text>
+                <Text style={s.summaryValue}>Rp {calculatedSubtotal.toLocaleString("id-ID")}</Text>
+              </View>
+              {discountVal > 0 && (
+                <View style={s.summaryLine}>
+                  <Text style={[s.summaryLabel, { color: AppTheme.colors.success }]}>
+                    Potongan Promo:
+                  </Text>
+                  <Text style={[s.summaryValue, { color: AppTheme.colors.success }]}>
+                    -Rp {discountVal.toLocaleString("id-ID")}
+                  </Text>
+                </View>
+              )}
+              <View style={s.summaryDivider} />
+              <View style={s.summaryLine}>
+                <Text style={s.totalLabel}>Total Akhir:</Text>
+                <Text style={s.totalValue}>Rp {grandTotal.toLocaleString("id-ID")}</Text>
+              </View>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={handleOrder}
+            style={({ pressed }) => [
+              s.orderButton,
+              isProcessingOrder && s.disabledButton,
+              pressed && !isProcessingOrder && s.orderButtonPressed,
+            ]}
+            disabled={isProcessingOrder}
+          >
+            {isProcessingOrder ? (
+              <View style={s.loadingRow}>
+                <ActivityIndicator color="#FFFFFF" size="small" />
+                <Text style={s.orderButtonText}>Mengecek Stok & Memproses...</Text>
+              </View>
+            ) : (
+              <Text style={s.orderButtonText}>
+                Pesan Sekarang ({quantity} Botol) • Rp {grandTotal.toLocaleString("id-ID")}
+              </Text>
+            )}
+          </Pressable>
+
+          <Modal
+            visible={Boolean(orderReceipt || orderError)}
+            transparent
+            animationType="fade"
+            onRequestClose={() => {
+              setOrderReceipt(null);
+              setOrderError(null);
+            }}
+          >
+            <View style={s.modalOverlay}>
+              {orderReceipt && (
+                <View style={s.receiptCard}>
+                  <View style={s.receiptBadgeIcon}>
+                    <Text style={{ fontSize: 28 }}>🎉</Text>
+                  </View>
+                  <Text style={s.receiptHeaderTitle}>Transaksi Berhasil!</Text>
+                  <Text style={s.receiptHeaderSub}>Pesanan Anda telah dikonfirmasi</Text>
+
+                  <View style={s.dashedLine} />
+
+                  <View style={s.receiptDetails}>
+                    <View style={s.receiptRow}>
+                      <Text style={s.receiptKey}>No. Pesanan</Text>
+                      <Text style={s.receiptValBold}>{orderReceipt.orderId}</Text>
+                    </View>
+                    <View style={s.receiptRow}>
+                      <Text style={s.receiptKey}>Produk</Text>
+                      <Text style={s.receiptVal}>
+                        {orderReceipt.productName} ({orderReceipt.quantity} botol)
+                      </Text>
+                    </View>
+                    <View style={s.receiptRow}>
+                      <Text style={s.receiptKey}>Sisa Stok Gudang</Text>
+                      <Text style={s.receiptVal}>{orderReceipt.remainingStock} botol</Text>
+                    </View>
+                    <View style={s.receiptRow}>
+                      <Text style={s.receiptKey}>Subtotal</Text>
+                      <Text style={s.receiptVal}>
+                        Rp {orderReceipt.subtotal.toLocaleString("id-ID")}
+                      </Text>
+                    </View>
+                    {orderReceipt.discountAmount > 0 && (
+                      <View style={s.receiptRow}>
+                        <Text style={[s.receiptKey, { color: AppTheme.colors.success }]}>
+                          Diskon Promo
+                        </Text>
+                        <Text
+                          style={[s.receiptVal, { color: AppTheme.colors.success, fontWeight: "700" }]}
+                        >
+                          -Rp {orderReceipt.discountAmount.toLocaleString("id-ID")}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={s.dashedLine} />
+                    <View style={s.receiptRow}>
+                      <Text style={s.totalKey}>Total Bayar</Text>
+                      <Text style={s.totalValHighlight}>
+                        Rp {orderReceipt.finalPrice.toLocaleString("id-ID")}
+                      </Text>
+                    </View>
+                    <View style={s.receiptRow}>
+                      <Text style={s.receiptKey}>Waktu</Text>
+                      <Text style={s.receiptVal}>{orderReceipt.timestamp}</Text>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      setOrderReceipt(null);
+                      router.push("/orders" as any);
+                    }}
+                    style={({ pressed }) => [s.viewOrdersBtn, pressed && s.viewOrdersBtnPressed]}
+                  >
+                    <Text style={s.viewOrdersBtnText}>📜 Lihat Riwayat Pesanan Saya</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      setOrderReceipt(null);
+                      router.replace("/");
+                    }}
+                    style={s.closeModalBtn}
+                  >
+                    <Text style={s.closeModalText}>Kembali ke Katalog</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {orderError && (
+                <View style={s.errorCard}>
+                  <Text style={{ fontSize: 32, marginBottom: 8 }}>⚠️</Text>
+                  <Text style={s.errorTitle}>Transaksi Ditolak</Text>
+                  <Text style={s.errorDesc}>{orderError}</Text>
+                  <Pressable onPress={() => setOrderError(null)} style={s.errorCloseBtn}>
+                    <Text style={s.errorCloseText}>Mengerti</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          </Modal>
+        </ScrollView>
+      </View>
+    </View>
   );
 }
 
-const detailStyles = StyleSheet.create({
-  container: {
+const s = StyleSheet.create({
+  pageWrapper: {
     flex: 1,
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#1F150E",
+    alignItems: "center",
   },
-  contentContainer: {
-    paddingTop: 50,
-    paddingHorizontal: 20,
-    paddingBottom: 40,
+  mobileFrame: {
+    width: "100%",
+    maxWidth: 480,
+    flex: 1,
+    backgroundColor: AppTheme.colors.bg,
+    ...Platform.select({
+      web: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.35,
+        shadowRadius: 24,
+      },
+      default: {},
+    }),
   },
-  backButton: {
-    alignSelf: "flex-start",
-    backgroundColor: "#78350f",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    marginBottom: 16,
-  },
-  backButtonText: {
-    color: "#ffffff",
-    fontWeight: "600",
-    fontSize: 14,
-  },
-  pageTitle: {
-    fontSize: 26,
-    fontWeight: "bold",
-    color: "#78350f",
-    marginBottom: 16,
-  },
-  card: {
-    backgroundColor: "#ffffff",
-    padding: 20,
-    borderRadius: 14,
-    elevation: 3,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    marginBottom: 20,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: "bold",
-    color: "#451a03",
-    marginBottom: 10,
-  },
-  badgeContainer: {
+  headerBar: {
+    paddingTop: Platform.OS === "ios" ? 52 : 16,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    backgroundColor: "#2E1508",
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 12,
-    gap: 10,
+    justifyContent: "space-between",
   },
-  badge: {
-    fontSize: 12,
-    fontWeight: "600",
+  backBtn: {
+    backgroundColor: "rgba(255, 255, 255, 0.15)",
+    paddingVertical: 6,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: AppTheme.radius.sm,
+  },
+  backBtnText: {
+    color: "#FFFFFF",
+    fontWeight: "800",
+    fontSize: 12,
+  },
+  headerTitle: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  scrollArea: {
+    flex: 1,
+  },
+  contentContainer: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 40,
+  },
+  card: {
+    backgroundColor: AppTheme.colors.surface,
+    borderRadius: AppTheme.radius.xl,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: AppTheme.colors.border,
+    marginBottom: 16,
+    ...AppTheme.shadows.md,
+  },
+  productHeroRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  heroIconBox: {
+    width: 68,
+    height: 68,
+    borderRadius: AppTheme.radius.lg,
+    backgroundColor: AppTheme.colors.bgSubtle,
     overflow: "hidden",
+    marginRight: 14,
+  },
+  heroImage: {
+    width: "100%",
+    height: "100%",
+  },
+  productTitle: {
+    fontSize: 20,
+    fontWeight: "900",
+    color: AppTheme.colors.textPrimary,
+    lineHeight: 24,
+  },
+  pillRow: {
+    flexDirection: "row",
+    gap: 6,
+    marginTop: 6,
+  },
+  variantBadge: {
+    backgroundColor: AppTheme.colors.bgSubtle,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: AppTheme.radius.xs,
   },
   variantText: {
-    fontSize: 13,
-    color: "#4b5563",
+    fontSize: 11,
+    fontWeight: "800",
+    color: AppTheme.colors.textSecondary,
   },
-  price: {
+  sizeBadge: {
+    backgroundColor: AppTheme.colors.bgSubtle,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: AppTheme.radius.xs,
+  },
+  sizeText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: AppTheme.colors.textSecondary,
+  },
+  stockPriceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 4,
+  },
+  stockPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: AppTheme.radius.sm,
+  },
+  stockPillAvailable: {
+    backgroundColor: AppTheme.colors.successBg,
+  },
+  stockPillEmpty: {
+    backgroundColor: AppTheme.colors.dangerBg,
+  },
+  stockPillText: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  stockTextAvailable: {
+    color: AppTheme.colors.success,
+  },
+  stockTextEmpty: {
+    color: AppTheme.colors.danger,
+  },
+  priceText: {
     fontSize: 22,
-    fontWeight: "bold",
-    color: "#16a34a",
-    marginBottom: 14,
+    fontWeight: "900",
+    color: AppTheme.colors.primary,
   },
   divider: {
     height: 1,
-    backgroundColor: "#e5e7eb",
+    backgroundColor: AppTheme.colors.borderLight,
     marginVertical: 14,
+  },
+  descHeading: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: AppTheme.colors.textPrimary,
+    marginBottom: 4,
+  },
+  descBody: {
+    fontSize: 13,
+    color: AppTheme.colors.textSecondary,
+    lineHeight: 20,
   },
   sectionTitle: {
     fontSize: 16,
-    fontWeight: "700",
-    color: "#374151",
-    marginBottom: 10,
-  },
-  description: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: "#4b5563",
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#4b5563",
+    fontWeight: "900",
+    color: AppTheme.colors.primary,
+    marginBottom: 12,
   },
   quantityRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginVertical: 6,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: AppTheme.colors.textSecondary,
   },
   counterBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f3f4f6",
-    borderRadius: 8,
-    overflow: "hidden",
+    backgroundColor: AppTheme.colors.bgSubtle,
+    borderRadius: AppTheme.radius.md,
+    padding: 3,
+    gap: 8,
   },
   counterBtn: {
-    backgroundColor: "#78350f",
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-  },
-  counterBtnText: {
-    color: "#ffffff",
-    fontSize: 18,
-    fontWeight: "bold",
-  },
-  quantityText: {
-    paddingHorizontal: 16,
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#451a03",
-  },
-  promoRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 6,
-  },
-  promoInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: "#d1d5db",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 14,
-    color: "#1f2937",
-    backgroundColor: "#f9fafb",
-  },
-  promoButton: {
-    backgroundColor: "#78350f",
-    paddingHorizontal: 16,
+    width: 36,
+    height: 36,
+    borderRadius: AppTheme.radius.sm,
+    backgroundColor: AppTheme.colors.surface,
     justifyContent: "center",
     alignItems: "center",
-    borderRadius: 8,
+    ...AppTheme.shadows.sm,
   },
-  promoButtonText: {
-    color: "#ffffff",
-    fontWeight: "600",
-    fontSize: 14,
+  counterBtnPressed: {
+    transform: [{ scale: 0.95 }],
   },
-  appliedBadge: {
-    marginTop: 8,
-    backgroundColor: "#dcfce7",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
+  counterBtnText: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: AppTheme.colors.primary,
   },
-  appliedText: {
-    color: "#15803d",
-    fontSize: 13,
-    fontWeight: "600",
+  quantityText: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: AppTheme.colors.textPrimary,
+    minWidth: 24,
+    textAlign: "center",
   },
   switchRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#fff7ed",
-    padding: 10,
-    borderRadius: 8,
+    backgroundColor: AppTheme.colors.surfaceAlt,
+    padding: 12,
+    borderRadius: AppTheme.radius.md,
     marginTop: 14,
     borderWidth: 1,
-    borderColor: "#fed7aa",
+    borderColor: AppTheme.colors.border,
   },
   switchLabel: {
     fontSize: 13,
-    fontWeight: "700",
-    color: "#9a3412",
+    fontWeight: "800",
+    color: AppTheme.colors.primary,
   },
   switchSub: {
     fontSize: 11,
-    color: "#c2410c",
+    color: AppTheme.colors.textSecondary,
+    marginTop: 2,
+  },
+  promoInputRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 8,
+  },
+  promoInput: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderColor: AppTheme.colors.border,
+    borderRadius: AppTheme.radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: AppTheme.colors.textPrimary,
+    backgroundColor: AppTheme.colors.surfaceAlt,
+  },
+  promoButton: {
+    backgroundColor: AppTheme.colors.primary,
+    paddingHorizontal: 16,
+    borderRadius: AppTheme.radius.md,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  promoButtonPressed: {
+    transform: [{ scale: 0.96 }],
+  },
+  promoButtonText: {
+    color: "#FFFFFF",
+    fontWeight: "800",
+    fontSize: 13,
+  },
+  appliedBadge: {
+    backgroundColor: AppTheme.colors.successBg,
+    borderRadius: AppTheme.radius.sm,
+    padding: 8,
+    marginTop: 8,
+  },
+  appliedText: {
+    color: AppTheme.colors.success,
+    fontSize: 12,
+    fontWeight: "700",
   },
   summaryBox: {
     marginTop: 14,
-    backgroundColor: "#f9fafb",
+    backgroundColor: AppTheme.colors.surfaceAlt,
+    borderRadius: AppTheme.radius.md,
     padding: 12,
-    borderRadius: 8,
+    gap: 6,
   },
   summaryLine: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginVertical: 2,
   },
   summaryLabel: {
     fontSize: 13,
-    color: "#6b7280",
+    color: AppTheme.colors.textSecondary,
   },
   summaryValue: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#1f2937",
+    color: AppTheme.colors.textPrimary,
+  },
+  summaryDivider: {
+    height: 1,
+    backgroundColor: AppTheme.colors.borderLight,
+    marginVertical: 4,
+  },
+  totalLabel: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: AppTheme.colors.textPrimary,
+  },
+  totalValue: {
+    fontSize: 17,
+    fontWeight: "900",
+    color: AppTheme.colors.primary,
   },
   orderButton: {
-    backgroundColor: "#ea580c",
-    paddingVertical: 14,
-    borderRadius: 10,
+    backgroundColor: AppTheme.colors.accent,
+    paddingVertical: 16,
+    borderRadius: AppTheme.radius.xl,
     alignItems: "center",
-    elevation: 2,
-    marginTop: 10,
+    justifyContent: "center",
+    ...AppTheme.shadows.md,
+  },
+  orderButtonPressed: {
+    backgroundColor: AppTheme.colors.accentHover,
+    transform: [{ scale: 0.98 }],
   },
   disabledButton: {
-    backgroundColor: "#9ca3af",
+    opacity: 0.6,
   },
   orderButtonText: {
-    color: "#ffffff",
-    fontWeight: "bold",
-    fontSize: 16,
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: 0.3,
   },
-  receiptCard: {
-    backgroundColor: "#ecfdf5",
-    borderWidth: 1,
-    borderColor: "#a7f3d0",
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
-  },
-  receiptTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#065f46",
-    textAlign: "center",
-  },
-  receiptLine: {
-    fontSize: 14,
-    color: "#374151",
-    marginVertical: 2,
-  },
-  receiptBold: {
-    fontWeight: "bold",
-    color: "#111827",
-  },
-  backCatalogBtn: {
-    backgroundColor: "#059669",
-    paddingVertical: 10,
-    borderRadius: 8,
+  loadingRow: {
+    flexDirection: "row",
     alignItems: "center",
-    marginTop: 12,
-  },
-  backCatalogText: {
-    color: "#ffffff",
-    fontWeight: "bold",
-    fontSize: 14,
-  },
-  errorCard: {
-    backgroundColor: "#fef2f2",
-    borderWidth: 1,
-    borderColor: "#fecaca",
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
-  },
-  errorCardTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#b91c1c",
-  },
-  errorCardText: {
-    fontSize: 14,
-    color: "#7f1d1d",
-    marginTop: 6,
-    lineHeight: 20,
+    gap: 8,
   },
   modalOverlay: {
     flex: 1,
@@ -705,26 +779,133 @@ const detailStyles = StyleSheet.create({
     alignItems: "center",
     padding: 20,
   },
-  modalContent: {
+  receiptCard: {
+    backgroundColor: AppTheme.colors.surface,
+    borderRadius: AppTheme.radius.xl,
+    padding: 22,
+    maxWidth: 380,
     width: "100%",
-    maxWidth: 400,
-    elevation: 6,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    marginBottom: 0,
+    alignItems: "center",
+    ...AppTheme.shadows.lg,
   },
-  modalButtonRow: {
+  receiptBadgeIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: AppTheme.radius.pill,
+    backgroundColor: AppTheme.colors.successBg,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  receiptHeaderTitle: {
+    fontSize: 20,
+    fontWeight: "900",
+    color: AppTheme.colors.textPrimary,
+  },
+  receiptHeaderSub: {
+    fontSize: 12,
+    color: AppTheme.colors.textSecondary,
+    marginTop: 2,
+  },
+  dashedLine: {
+    height: 1,
+    width: "100%",
+    backgroundColor: AppTheme.colors.border,
+    marginVertical: 12,
+  },
+  receiptDetails: {
+    width: "100%",
+    gap: 8,
+  },
+  receiptRow: {
     flexDirection: "row",
-    gap: 10,
-    marginTop: 14,
+    justifyContent: "space-between",
+  },
+  receiptKey: {
+    fontSize: 13,
+    color: AppTheme.colors.textSecondary,
+  },
+  receiptVal: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: AppTheme.colors.textPrimary,
+  },
+  receiptValBold: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: AppTheme.colors.primary,
+  },
+  totalKey: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: AppTheme.colors.textPrimary,
+  },
+  totalValHighlight: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: AppTheme.colors.success,
+  },
+  viewOrdersBtn: {
+    backgroundColor: AppTheme.colors.primary,
+    paddingVertical: 13,
+    borderRadius: AppTheme.radius.md,
+    width: "100%",
+    alignItems: "center",
+    marginTop: 16,
+    ...AppTheme.shadows.sm,
+  },
+  viewOrdersBtnPressed: {
+    transform: [{ scale: 0.98 }],
+  },
+  viewOrdersBtnText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  closeModalBtn: {
+    paddingVertical: 10,
+    width: "100%",
+    alignItems: "center",
+    marginTop: 6,
+  },
+  closeModalText: {
+    color: AppTheme.colors.textSecondary,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  errorCard: {
+    backgroundColor: AppTheme.colors.surface,
+    borderRadius: AppTheme.radius.xl,
+    padding: 22,
+    maxWidth: 360,
+    width: "100%",
+    alignItems: "center",
+    ...AppTheme.shadows.lg,
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: "900",
+    color: AppTheme.colors.danger,
+    marginBottom: 6,
+  },
+  errorDesc: {
+    fontSize: 13,
+    color: AppTheme.colors.textSecondary,
+    textAlign: "center",
+    lineHeight: 18,
+    marginBottom: 16,
   },
   errorCloseBtn: {
-    backgroundColor: "#b91c1c",
+    backgroundColor: AppTheme.colors.dangerBg,
     paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 14,
+    paddingHorizontal: 20,
+    borderRadius: AppTheme.radius.md,
+    borderWidth: 1,
+    borderColor: AppTheme.colors.dangerBorder,
+  },
+  errorCloseText: {
+    color: AppTheme.colors.danger,
+    fontWeight: "800",
+    fontSize: 13,
   },
 });

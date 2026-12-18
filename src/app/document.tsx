@@ -23,6 +23,7 @@ TABLE OF CONTENTS
 */
 
 // 1.1 IMPORTS SECTION
+import { ScreenShell } from "@/components/ScreenShell";
 import { showAppAlert, triggerImpact, triggerNotification } from "@/utils/haptics";
 import { shareLocalFile } from "@/utils/sharing";
 import * as DocumentPicker from "expo-document-picker";
@@ -107,14 +108,13 @@ export default function DocumentScreen() {
 
   // 2.3 MAIN RENDER SECTION
   return (
-    // 3.1 MAIN VIEW COMPONENT
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* 4.1 PAGE TITLE */}
-      <Text style={styles.title}>Berkas PO & Dokumen Mitra</Text>
-      <Text style={styles.subtitle}>
-        Pilih dokumen Purchase Order (PO), surat jalan, atau lampiran PDF/gambar toko mitra Kecap
-        Mringin langsung dari penyimpanan perangkat.
-      </Text>
+    <ScreenShell>
+      {/* 3.1 MAIN VIEW COMPONENT */}
+      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        <Text style={styles.subtitle}>
+          Pilih dokumen Purchase Order (PO), surat jalan, atau lampiran PDF/gambar toko mitra Kecap
+          Mringin langsung dari penyimpanan perangkat.
+        </Text>
 
       {/* 4.2 PICK DOCUMENT BUTTON & STATUS BANNER */}
       <View style={styles.actionCard}>
@@ -180,7 +180,8 @@ export default function DocumentScreen() {
           ))}
         </View>
       )}
-    </ScrollView>
+      </ScrollView>
+    </ScreenShell>
   );
 }
 
@@ -188,99 +189,97 @@ export default function DocumentScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#fef3c7",
+    backgroundColor: "#F8F6F1",
   },
   content: {
-    padding: 20,
+    padding: 16,
     paddingBottom: 40,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#78350f",
-    marginBottom: 6,
   },
   subtitle: {
     fontSize: 13,
-    color: "#78350f",
+    color: "#6A625B",
     lineHeight: 19,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   actionCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
     padding: 16,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
     elevation: 2,
     gap: 10,
   },
   button: {
-    backgroundColor: "#78350f",
+    backgroundColor: "#2E1508",
     paddingVertical: 14,
-    borderRadius: 10,
+    borderRadius: 14,
     alignItems: "center",
   },
   buttonText: {
-    color: "#ffffff",
-    fontWeight: "700",
+    color: "#FFFFFF",
+    fontWeight: "800",
     fontSize: 14,
   },
   statusBanner: {
-    backgroundColor: "#fef3c7",
-    borderRadius: 8,
+    backgroundColor: "#F2ECE1",
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
   statusBannerText: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#92400e",
+    fontWeight: "700",
+    color: "#2E1508",
   },
   result: {
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
     padding: 16,
     elevation: 2,
     borderWidth: 1,
-    borderColor: "#fde68a",
+    borderColor: "#E8E2D5",
     marginBottom: 16,
   },
   resultHeader: {
     fontSize: 16,
-    fontWeight: "800",
-    color: "#451a03",
+    fontWeight: "900",
+    color: "#2E1508",
     marginBottom: 8,
   },
   label: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#6b7280",
+    fontWeight: "700",
+    color: "#6A625B",
     marginTop: 10,
   },
   value: {
     fontSize: 15,
-    fontWeight: "700",
-    color: "#111827",
+    fontWeight: "800",
+    color: "#1C1917",
     marginTop: 2,
   },
   uri: {
     fontSize: 12,
-    color: "#4b5563",
+    color: "#6A625B",
     marginTop: 2,
-    backgroundColor: "#f3f4f6",
-    padding: 8,
-    borderRadius: 8,
+    backgroundColor: "#FCFAF6",
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
+    padding: 10,
+    borderRadius: 10,
   },
   shareButton: {
-    backgroundColor: "#b45309",
-    paddingVertical: 12,
-    borderRadius: 10,
+    backgroundColor: "#C2410C",
+    paddingVertical: 13,
+    borderRadius: 14,
     alignItems: "center",
     marginTop: 16,
   },
   shareButtonText: {
-    color: "#ffffff",
-    fontWeight: "700",
+    color: "#FFFFFF",
+    fontWeight: "800",
     fontSize: 14,
   },
   historySection: {
@@ -288,23 +287,25 @@ const styles = StyleSheet.create({
   },
   historyTitle: {
     fontSize: 15,
-    fontWeight: "800",
-    color: "#78350f",
+    fontWeight: "900",
+    color: "#2E1508",
   },
   historyCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 12,
-    padding: 12,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: "#E8E2D5",
     elevation: 1,
   },
   historyName: {
     fontSize: 14,
-    fontWeight: "700",
-    color: "#451a03",
+    fontWeight: "800",
+    color: "#2E1508",
   },
   historyMeta: {
     fontSize: 11,
-    color: "#6b7280",
+    color: "#6A625B",
     marginTop: 2,
   },
 });

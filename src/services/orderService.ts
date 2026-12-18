@@ -128,3 +128,13 @@ export async function processOrderTransaction(order: OrderRequest): Promise<Orde
   };
 }
 
+export function restoreProductStock(productName: string, quantity: number): void {
+  const product = productData.find(
+    (p) => p.name.toLowerCase() === productName.toLowerCase(),
+  );
+  if (product) {
+    product.stock += quantity;
+    product.inStock = product.stock > 0;
+  }
+}
+
