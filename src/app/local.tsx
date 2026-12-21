@@ -52,7 +52,7 @@ export default function LocalNotificationScreen() {
         sound: true,
         data: { screen: "/details", productId: "1" },
       },
-      trigger: { channelId: CHANNELS.pesanan },
+      trigger: null,
     });
   };
 

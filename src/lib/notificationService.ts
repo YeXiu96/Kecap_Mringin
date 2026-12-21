@@ -16,30 +16,35 @@ export const CHANNELS = {
 export async function ensureAndroidChannelsAsync(): Promise<void> {
   if (Platform.OS !== "android") return;
 
-  await Notifications.setNotificationChannelAsync(CHANNELS.default, {
-    name: "Notifikasi Umum",
-    importance: AndroidImportance.MAX,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: "#78350f",
-    sound: "default",
-  });
-  await Notifications.setNotificationChannelAsync(CHANNELS.pesanan, {
-    name: "Pesanan & Stok",
-    importance: AndroidImportance.MAX,
-    vibrationPattern: [0, 400, 200, 400],
-    lightColor: "#ea580c",
-    sound: "default",
-  });
-  await Notifications.setNotificationChannelAsync(CHANNELS.pengingat, {
-    name: "Pengingat Sales",
-    importance: AndroidImportance.HIGH,
-    vibrationPattern: [0, 250],
-    sound: "default",
-  });
-  await Notifications.setNotificationChannelAsync(CHANNELS.promo, {
-    name: "Promo Kecap Mringin",
-    importance: AndroidImportance.DEFAULT,
-  });
+  try {
+    await Notifications.setNotificationChannelAsync(CHANNELS.default, {
+      name: "Notifikasi Umum",
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: "#78350f",
+      sound: "default",
+    });
+    await Notifications.setNotificationChannelAsync(CHANNELS.pesanan, {
+      name: "Pesanan & Stok",
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 400, 200, 400],
+      lightColor: "#ea580c",
+      sound: "default",
+    });
+    await Notifications.setNotificationChannelAsync(CHANNELS.pengingat, {
+      name: "Pengingat Sales",
+      importance: AndroidImportance.HIGH,
+      vibrationPattern: [0, 250],
+      sound: "default",
+    });
+    await Notifications.setNotificationChannelAsync(CHANNELS.promo, {
+      name: "Promo Kecap Mringin",
+      importance: AndroidImportance.DEFAULT,
+    });
+  } catch (err) {
+    // Di Expo Go Android (SDK 53+), setNotificationChannelAsync bisa gagal; jangan hentikan notifikasi lokal.
+    console.warn("[Notification] Gagal membuat channel Android:", err);
+  }
 }
 
 export function setupForegroundNotificationHandler(): void {

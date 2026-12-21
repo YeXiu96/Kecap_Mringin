@@ -11,6 +11,8 @@
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.mdavaarya.codelab6",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -53,9 +55,9 @@
         }
       },
       "eas": {
-        "projectId": "ca6ccd40-8de5-421d-80b2-6d20336d0212"
+        "projectId": "a60cd038-f2a1-4012-be09-eda498be4c93"
       }
     },
-    "owner": "suryaprayogaa"
+    "owner": "mdavaarya"
   }
 }
