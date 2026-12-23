@@ -18,6 +18,7 @@ import { useAuth } from "@/context/AuthContext";
 import { deleteOrder, getOrderHistory, updateOrderStatus } from "@/services/orderHistoryService";
 import { restoreProductStock } from "@/services/orderService";
 import { OrderReceipt, OrderStatus } from "@/types/order";
+import { formatOrderCode } from "@/utils/formatters";
 
 function showConfirmDialog(title: string, message: string, onConfirm: () => void) {
   if (Platform.OS === "web") {
@@ -103,7 +104,7 @@ export default function OrderHistoryScreen() {
   const handleCancelOrder = (item: OrderReceipt) => {
     showConfirmDialog(
       "Batalkan Pesanan",
-      `Apakah Anda yakin ingin membatalkan pesanan ${item.orderId}? Stok akan dikembalikan ke gudang.`,
+      `Apakah Anda yakin ingin membatalkan pesanan ${formatOrderCode(item.orderId)}? Stok akan dikembalikan ke gudang.`,
       async () => {
         await deleteOrder(item.orderId, user?.id);
         restoreProductStock(item.productName, item.quantity);
@@ -134,7 +135,7 @@ export default function OrderHistoryScreen() {
         {/* Header Kartu */}
         <View style={s.cardHeader}>
           <View>
-            <Text style={s.orderIdText}>{item.orderId}</Text>
+            <Text style={s.orderIdText}>{formatOrderCode(item.orderId)}</Text>
             <Text style={s.dateText}>
               {formattedDate} • {item.timestamp}
             </Text>

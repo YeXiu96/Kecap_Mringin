@@ -20,6 +20,7 @@ import { useAuth } from "@/context/AuthContext";
 import { saveOrder } from "@/services/orderHistoryService";
 import { processOrderTransaction, validatePromoCode } from "@/services/orderService";
 import { OrderReceipt, PromoDiscount } from "@/types/order";
+import { formatOrderCode } from "@/utils/formatters";
 
 function showAlert(title: string, message: string, onOk?: () => void) {
   if (Platform.OS === "web") {
@@ -328,7 +329,7 @@ export default function ProductDetailScreen() {
               <View style={s.receiptDetails}>
                 <View style={s.receiptRow}>
                   <Text style={s.receiptKey}>No. Pesanan</Text>
-                  <Text style={s.receiptValBold}>{orderReceipt.orderId}</Text>
+                  <Text style={s.receiptValBold}>{formatOrderCode(orderReceipt.orderId)}</Text>
                 </View>
                 <View style={s.receiptRow}>
                   <Text style={s.receiptKey}>Produk</Text>

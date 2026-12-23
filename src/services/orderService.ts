@@ -1,3 +1,4 @@
+import * as Crypto from "expo-crypto";
 import { productData } from "@/constants/productData";
 import { OrderReceipt, OrderRequest, PromoDiscount } from "@/types/order";
 
@@ -126,7 +127,7 @@ export async function processOrderTransaction(order: OrderRequest): Promise<Orde
 
   // Return nilai otomatis dibungkus Promise oleh 'async function'
   return {
-    orderId: `KM-${Date.now().toString().slice(-6)}`,
+    orderId: Crypto.randomUUID(),
     productName: order.productName,
     quantity: order.quantity,
     remainingStock,
