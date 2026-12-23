@@ -105,10 +105,10 @@ export default function ProductDetailScreen() {
       unitPrice: numericPrice,
       promoCode: appliedPromo?.code,
     })
-      .then((receipt) => {
+      .then(async (receipt) => {
         setCurrentStock(receipt.remainingStock);
+        await saveOrder(receipt, user?.id);
         setOrderReceipt(receipt);
-        saveOrder(receipt, user?.id);
       })
       .catch((err: Error) => {
         setOrderReceipt(null);

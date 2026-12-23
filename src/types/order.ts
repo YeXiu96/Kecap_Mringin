@@ -21,6 +21,8 @@ export interface OrderReceipt {
   timestamp: string;
   createdAt?: string;
   notes?: string;
+  /** Terisi jika ada perubahan yang belum diterima server. */
+  syncState?: "pending" | "failed";
 }
 
 export interface PromoDiscount {

@@ -15,7 +15,13 @@ import { router, useFocusEffect } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
 import { getProductImage } from "@/constants/productImages";
 import { useAuth } from "@/context/AuthContext";
-import { deleteOrder, getOrderHistory, updateOrderStatus } from "@/services/orderHistoryService";
+import {
+  deleteOrder,
+  getLocalOrders,
+  subscribeOrders,
+  syncOrders,
+  updateOrderStatus,
+} from "@/services/orderHistoryService";
 import { restoreProductStock } from "@/services/orderService";
 import { OrderReceipt, OrderStatus } from "@/types/order";
 import { formatOrderCode } from "@/utils/formatters";
@@ -43,24 +49,26 @@ export default function OrderHistoryScreen() {
 
   const loadData = useCallback(() => {
     let isMounted = true;
-    getOrderHistory(user?.id)
-      .then((data) => {
-        if (isMounted) {
-          setOrders(data);
-        }
-      })
-      .catch((err) => {
-        console.warn("Gagal mengambil riwayat pesanan:", err);
-      })
-      .finally(() => {
-        if (isMounted) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      });
+    const showLocalOrders = () => {
+      getLocalOrders(user?.id)
+        .then((data) => {
+          if (isMounted) setOrders(data);
+        })
+        .catch((err) => {
+          console.warn("Gagal mengambil riwayat pesanan:", err);
+        })
+        .finally(() => {
+          if (isMounted) setLoading(false);
+        });
+    };
+
+    showLocalOrders();
+    const unsubscribe = subscribeOrders(showLocalOrders);
+    void syncOrders(user?.id);
 
     return () => {
       isMounted = false;
+      unsubscribe();
     };
   }, [user?.id]);
 
@@ -68,8 +76,7 @@ export default function OrderHistoryScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    getOrderHistory(user?.id)
-      .then((data) => setOrders(data))
+    syncOrders(user?.id, { retryFailed: true })
       .catch((err) => console.warn("Gagal refresh:", err))
       .finally(() => setRefreshing(false));
   };
@@ -139,6 +146,13 @@ export default function OrderHistoryScreen() {
             <Text style={s.dateText}>
               {formattedDate} • {item.timestamp}
             </Text>
+            {item.syncState && (
+              <Text style={[s.syncText, item.syncState === "failed" && s.syncFailedText]}>
+                {item.syncState === "failed"
+                  ? "Gagal dikirim, tarik ke bawah untuk mencoba lagi"
+                  : "Menunggu sinkronisasi"}
+              </Text>
+            )}
           </View>
           <View
             style={[
@@ -435,6 +449,15 @@ const s = StyleSheet.create({
     fontSize: 12,
     color: AppTheme.colors.textMuted,
     marginTop: 2,
+  },
+  syncText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#B45309",
+    marginTop: 4,
+  },
+  syncFailedText: {
+    color: "#B91C1C",
   },
   statusBadge: {
     paddingHorizontal: 10,

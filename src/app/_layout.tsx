@@ -5,6 +5,7 @@ import { ActivityIndicator, StyleSheet, Text, View, useColorScheme } from 'react
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { useOrderSync } from '@/hooks/use-order-sync';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -13,6 +14,7 @@ function RootLayoutNav() {
   const { session, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  useOrderSync(session?.user.id);
 
   // TUGAS 4: Route Protection Guards
   useEffect(() => {
