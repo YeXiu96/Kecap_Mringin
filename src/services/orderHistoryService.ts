@@ -234,15 +234,17 @@ async function scheduleRetry(userId: string, result: SyncResult): Promise<void> 
 }
 
 async function runSync(userId: string): Promise<SyncResult> {
-  // Tanpa sesi yang sah, RLS menjawab "0 baris" tanpa error. Jangan sampai itu dianggap berhasil.
+  // Tanpa identitas, RLS menjawab "0 baris" tanpa error dan perubahan akan dianggap terkirim.
+  // Karena itu token dikunci di setiap permintaan, supaya logout di tengah proses tidak berpengaruh.
   const { data, error } = await supabase.auth.getSession();
   if (error) return "offline";
   if (data.session?.user.id !== userId) return "signed-out";
+  const authorization = `Bearer ${data.session.access_token}`;
 
   for (;;) {
     const entry = (await withStore(userId, readOutbox)).find((e) => e.state === "pending");
     if (!entry) break;
-    const outcome = await sendEntry(entry, userId);
+    const outcome = await sendEntry(entry, userId, authorization);
     if (outcome === "retry") return "offline";
     await withStore(userId, (owner) =>
       commit(
@@ -253,24 +255,37 @@ async function runSync(userId: string): Promise<SyncResult> {
     notify();
   }
 
-  return pullOrders(userId);
+  return pullOrders(userId, authorization);
 }
 
 /** Setiap jenis perubahan aman dikirim ulang, jadi jawaban server yang hilang tidak menggandakan pesanan. */
-async function sendEntry(entry: OutboxEntry, userId: string): Promise<"done" | "retry" | "rejected"> {
+async function sendEntry(
+  entry: OutboxEntry,
+  userId: string,
+  authorization: string
+): Promise<"done" | "retry" | "rejected"> {
   const { error, status } = await withTimeout((signal) => {
     const orders = supabase.from("orders");
     switch (entry.kind) {
       case "INSERT":
-        return orders.upsert(entry.row, { onConflict: "order_id", ignoreDuplicates: true }).abortSignal(signal);
+        return orders
+          .upsert(entry.row, { onConflict: "order_id", ignoreDuplicates: true })
+          .setHeader("Authorization", authorization)
+          .abortSignal(signal);
       case "UPDATE":
         return orders
           .update({ status: entry.status })
           .eq("order_id", entry.orderId)
           .eq("user_id", userId)
+          .setHeader("Authorization", authorization)
           .abortSignal(signal);
       case "DELETE":
-        return orders.delete().eq("order_id", entry.orderId).eq("user_id", userId).abortSignal(signal);
+        return orders
+          .delete()
+          .eq("order_id", entry.orderId)
+          .eq("user_id", userId)
+          .setHeader("Authorization", authorization)
+          .abortSignal(signal);
     }
   });
   if (!error) return "done";
@@ -280,7 +295,7 @@ async function sendEntry(entry: OutboxEntry, userId: string): Promise<"done" | "
   return "rejected";
 }
 
-async function pullOrders(userId: string): Promise<SyncResult> {
+async function pullOrders(userId: string, authorization: string): Promise<SyncResult> {
   const { data, error } = await withTimeout((signal) =>
     supabase
       .from("orders")
@@ -288,6 +303,7 @@ async function pullOrders(userId: string): Promise<SyncResult> {
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(PULL_LIMIT)
+      .setHeader("Authorization", authorization)
       .abortSignal(signal)
   );
   if (error || !data) return "offline";
