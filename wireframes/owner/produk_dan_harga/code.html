@@ -1,0 +1,398 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Produk dan Harga — Nota Sales Mringin</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#3D4FB5',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E8EBFA',
+        'on-primary-container': '#3D4FB5',
+        'surface': '#F7F8FC',
+        'surface-card': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-container-low': '#F7F8FC',
+        'surface-container': '#FFFFFF',
+        'surface-container-high': '#E8EBFA',
+        'on-surface-variant': '#5F6377',
+        'outline': '#5F6377',
+        'outline-variant': '#E2E5F1',
+        'error': '#C62828',
+        'error-container': '#FDECEC',
+        'on-error': '#FFFFFF',
+        'success': '#1B7F4B',
+        'success-container': '#E8F5EE',
+        'on-success': '#FFFFFF',
+        'warning': '#F5A623',
+        'warning-container': '#FEF4E1',
+        'on-warning': '#1F1F1F',
+        'kecap': '#3D4FB5',
+        'latar': '#F7F8FC',
+        'permukaan': '#FFFFFF',
+        'merah-nota': '#C62828',
+        'hijau': '#1B7F4B',
+        'kuning': '#F5A623',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'sheet': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'page-margin': '16px',
+        'touch-min': '48px',
+      },
+      fontFamily: {
+        'display': ['"Poppins"', 'sans-serif'],
+        'headline': ['"Poppins"', 'sans-serif'],
+        'title': ['"Poppins"', 'sans-serif'],
+        'body': ['"Poppins"', 'sans-serif'],
+        'label': ['"Poppins"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto bg-primary flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Header Biru Tinggi -->
+    <header class="bg-primary text-on-primary px-page-margin pt-gutter-lg pb-gutter-xl flex items-center justify-between gap-gutter-md">
+      <div class="flex flex-col min-w-0">
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-primary truncate">Produk dan Harga</h1>
+        <p id="total-stok-header" data-design-text-token="body-md" class="font-body text-body-md text-on-primary/80 tabular-nums">Total stok gudang: 2.680 botol</p>
+      </div>
+      <span class="w-touch-min h-touch-min rounded-full bg-on-primary/15 text-on-primary inline-flex items-center justify-center shrink-0" aria-hidden="true">
+        <span class="material-symbols-outlined text-title-md">inventory_2</span>
+      </span>
+    </header>
+
+    <!-- Lembar Konten Bersudut Atas 28px -->
+    <main class="flex-1 bg-surface rounded-t-sheet px-page-margin pt-gutter-lg pb-44 flex flex-col gap-gutter-md">
+      <!-- Pencarian -->
+      <div class="bg-surface-card rounded-full shadow-sm px-gutter-md py-gutter-xs flex items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-title-md text-on-surface-variant shrink-0" aria-hidden="true">search</span>
+        <input id="search-produk" type="search" placeholder="Cari nama produk atau ukuran..." aria-label="Cari nama produk atau ukuran" class="w-full min-h-touch-min bg-transparent border-0 p-0 text-on-surface placeholder:text-on-surface-variant font-body text-body-md focus:outline-none focus:ring-0">
+      </div>
+
+      <!-- Tombol Serahkan Stok ke Sales -->
+      <a href="../serahkan-stok-sales/SerahkanStokSales.html" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-touch-min px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded-full shadow-sm font-label text-label-lg hover:opacity-90 active:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">local_shipping</span>
+        <span data-design-text-token="label-lg">Serahkan Stok ke Sales</span>
+      </a>
+
+      <!-- Daftar Produk -->
+      <section id="produk-list" class="flex flex-col gap-gutter-sm" aria-label="Daftar produk kecap">
+        <article data-search="kecap mringin 240 ml" data-nama="Kecap Mringin" data-ukuran="240 ml" data-stok="1240" class="produk-card bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+          <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin&amp;ukuran=240%20ml&amp;stok=1240&amp;harga=9500&amp;setoran=8000" class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span class="w-10 h-10 rounded-full bg-primary-container text-primary inline-flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">liquor</span>
+              </span>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface truncate">Kecap Mringin</h2>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">240 ml</p>
+              </div>
+            </div>
+            <span data-design-text-token="label-md" class="stok-badge px-gutter-sm py-0.5 rounded-full bg-primary-container text-primary font-label text-label-md tabular-nums shrink-0">1.240 btl</span>
+          </a>
+          <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline-variant/50">
+            <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin&amp;ukuran=240%20ml&amp;stok=1240&amp;harga=9500&amp;setoran=8000" class="grid grid-cols-2 gap-gutter-sm flex-1 min-w-0">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Harga Toko</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp9.500</span>
+              </div>
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Setoran</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp8.000</span>
+              </div>
+            </a>
+            <button type="button" class="tambah-stok-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md inline-flex items-center gap-1 shrink-0 hover:opacity-90">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+              <span data-design-text-token="label-md">Stok</span>
+            </button>
+          </div>
+        </article>
+
+        <article data-search="kecap mringin 600 ml" data-nama="Kecap Mringin" data-ukuran="600 ml" data-stok="480" class="produk-card bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+          <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin&amp;ukuran=600%20ml&amp;stok=480&amp;harga=19000&amp;setoran=16500" class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span class="w-10 h-10 rounded-full bg-warning-container text-on-warning inline-flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">liquor</span>
+              </span>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface truncate">Kecap Mringin</h2>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">600 ml</p>
+              </div>
+            </div>
+            <span data-design-text-token="label-md" class="stok-badge px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning font-label text-label-md tabular-nums shrink-0">480 btl</span>
+          </a>
+          <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline-variant/50">
+            <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin&amp;ukuran=600%20ml&amp;stok=480&amp;harga=19000&amp;setoran=16500" class="grid grid-cols-2 gap-gutter-sm flex-1 min-w-0">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Harga Toko</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp19.000</span>
+              </div>
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Setoran</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp16.500</span>
+              </div>
+            </a>
+            <button type="button" class="tambah-stok-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md inline-flex items-center gap-1 shrink-0 hover:opacity-90">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+              <span data-design-text-token="label-md">Stok</span>
+            </button>
+          </div>
+        </article>
+
+        <article data-search="kecap mringin 140 ml" data-nama="Kecap Mringin" data-ukuran="140 ml" data-stok="620" class="produk-card bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+          <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin&amp;ukuran=140%20ml&amp;stok=620&amp;harga=6000&amp;setoran=5000" class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span class="w-10 h-10 rounded-full bg-primary-container text-primary inline-flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">liquor</span>
+              </span>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface truncate">Kecap Mringin</h2>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">140 ml</p>
+              </div>
+            </div>
+            <span data-design-text-token="label-md" class="stok-badge px-gutter-sm py-0.5 rounded-full bg-primary-container text-primary font-label text-label-md tabular-nums shrink-0">620 btl</span>
+          </a>
+          <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline-variant/50">
+            <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin&amp;ukuran=140%20ml&amp;stok=620&amp;harga=6000&amp;setoran=5000" class="grid grid-cols-2 gap-gutter-sm flex-1 min-w-0">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Harga Toko</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp6.000</span>
+              </div>
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Setoran</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp5.000</span>
+              </div>
+            </a>
+            <button type="button" class="tambah-stok-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md inline-flex items-center gap-1 shrink-0 hover:opacity-90">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+              <span data-design-text-token="label-md">Stok</span>
+            </button>
+          </div>
+        </article>
+
+        <article data-search="kecap mringin refill 500 ml" data-nama="Kecap Mringin Refill" data-ukuran="500 ml" data-stok="340" class="produk-card bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+          <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin%20Refill&amp;ukuran=500%20ml&amp;stok=340&amp;harga=15500&amp;setoran=13500" class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span class="w-10 h-10 rounded-full bg-warning-container text-on-warning inline-flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">water_drop</span>
+              </span>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface truncate">Kecap Mringin Refill</h2>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">500 ml</p>
+              </div>
+            </div>
+            <span data-design-text-token="label-md" class="stok-badge px-gutter-sm py-0.5 rounded-full bg-warning-container text-on-warning font-label text-label-md tabular-nums shrink-0">340 btl</span>
+          </a>
+          <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline-variant/50">
+            <a href="../form-produk/FormProduk.html?mode=edit&amp;nama=Kecap%20Mringin%20Refill&amp;ukuran=500%20ml&amp;stok=340&amp;harga=15500&amp;setoran=13500" class="grid grid-cols-2 gap-gutter-sm flex-1 min-w-0">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Harga Toko</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp15.500</span>
+              </div>
+              <div class="flex flex-col">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Setoran</span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp13.500</span>
+              </div>
+            </a>
+            <button type="button" class="tambah-stok-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md inline-flex items-center gap-1 shrink-0 hover:opacity-90">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+              <span data-design-text-token="label-md">Stok</span>
+            </button>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Floating "+" Button + Bottom Navigation Owner -->
+    <div class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 flex flex-col gap-gutter-md pointer-events-none">
+      <div class="px-page-margin flex justify-end pointer-events-none">
+        <a href="../form-produk/FormProduk.html?mode=add" aria-label="Tambah Produk" class="pointer-events-auto w-14 h-14 rounded-full bg-primary text-on-primary shadow-md inline-flex items-center justify-center hover:opacity-90 active:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">add</span>
+        </a>
+      </div>
+
+      <nav aria-label="Navigasi Owner" class="pointer-events-auto grid grid-cols-5 bg-surface-card rounded-t-lg shadow-[0_-4px_20px_rgba(0,0,0,0.08)] px-gutter-xs pt-gutter-xs pb-gutter-sm">
+        <a href="../ringkasan-owner/RingkasanOwner.html" class="min-h-touch-min py-gutter-xs flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">dashboard</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Ringkasan</span>
+          <span class="w-1.5 h-1.5 rounded-full opacity-0" aria-hidden="true"></span>
+        </a>
+        <a href="#" aria-current="page" class="min-h-touch-min mx-1 py-gutter-xs rounded-2xl bg-primary-container flex flex-col items-center justify-center gap-gutter-xs text-primary">
+          <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">inventory_2</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Stok</span>
+          <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+        </a>
+        <a href="../setoran-owner/SetoranOwner.html" class="min-h-touch-min py-gutter-xs flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">account_balance_wallet</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Setoran</span>
+          <span class="w-1.5 h-1.5 rounded-full opacity-0" aria-hidden="true"></span>
+        </a>
+        <a href="../tagihan-owner/TagihanOwner.html" class="min-h-touch-min py-gutter-xs flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">receipt_long</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Tagihan</span>
+          <span class="w-1.5 h-1.5 rounded-full opacity-0" aria-hidden="true"></span>
+        </a>
+        <a href="../akun-sales/AkunSales.html" class="min-h-touch-min py-gutter-xs flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">more_horiz</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Lainnya</span>
+          <span class="w-1.5 h-1.5 rounded-full opacity-0" aria-hidden="true"></span>
+        </a>
+      </nav>
+    </div>
+
+    <!-- Bottom Sheet Modal: Tambah Stok Gudang -->
+    <div id="modal-tambah-stok" role="dialog" aria-modal="true" aria-labelledby="modal-stok-title" hidden class="fixed inset-0 z-50 bg-on-surface/50 flex items-end justify-center">
+      <div class="w-full max-w-md bg-surface rounded-t-sheet p-page-margin flex flex-col gap-gutter-md">
+        <div class="flex items-start justify-between gap-gutter-md">
+          <div class="min-w-0">
+            <h2 id="modal-stok-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Tambah Stok</h2>
+            <p id="modal-stok-produk" data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Kecap Mringin • 240 ml</p>
+          </div>
+          <button id="close-stok-modal" type="button" aria-label="Tutup" class="w-touch-min h-touch-min inline-flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container-high shrink-0">
+            <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <label class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Jumlah Tambahan (botol)</span>
+          <input id="input-tambah-stok" type="number" inputmode="numeric" min="1" value="100" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface-card text-on-surface border-0 rounded-full shadow-sm font-body text-body-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-primary">
+        </label>
+
+        <div class="flex items-center gap-gutter-sm">
+          <button type="button" data-quick="50" class="quick-stok-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md">+50</button>
+          <button type="button" data-quick="100" class="quick-stok-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md">+100</button>
+          <button type="button" data-quick="200" class="quick-stok-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md">+200</button>
+        </div>
+
+        <p id="preview-stok-baru" data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant tabular-nums">Stok baru: 1.340 botol</p>
+
+        <button id="simpan-tambah-stok" type="button" class="w-full min-h-touch-min px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded-full shadow-md font-label text-label-lg hover:opacity-90">
+          <span data-design-text-token="label-lg">Simpan Tambahan Stok</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const searchInput = document.getElementById('search-produk');
+    const cards = document.querySelectorAll('.produk-card');
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        cards.forEach((card) => {
+          const text = card.getAttribute('data-search') || '';
+          card.hidden = q !== '' && !text.includes(q);
+        });
+      });
+    }
+
+    const modal = document.getElementById('modal-tambah-stok');
+    const modalProduk = document.getElementById('modal-stok-produk');
+    const inputTambah = document.getElementById('input-tambah-stok');
+    const previewBaru = document.getElementById('preview-stok-baru');
+    const totalHeader = document.getElementById('total-stok-header');
+    let activeCard = null;
+
+    function formatAngka(n) {
+      return Number(n).toLocaleString('id-ID');
+    }
+
+    function updatePreview() {
+      if (!activeCard) return;
+      const current = parseInt(activeCard.getAttribute('data-stok') || '0', 10);
+      const add = parseInt(inputTambah.value || '0', 10) || 0;
+      previewBaru.textContent = 'Stok baru: ' + formatAngka(current + add) + ' botol';
+    }
+
+    document.querySelectorAll('.tambah-stok-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeCard = btn.closest('.produk-card');
+        const nama = activeCard.getAttribute('data-nama') || '';
+        const ukuran = activeCard.getAttribute('data-ukuran') || '';
+        const stok = parseInt(activeCard.getAttribute('data-stok') || '0', 10);
+        modalProduk.textContent = nama + ' • ' + ukuran + ' (Saat ini: ' + formatAngka(stok) + ' btl)';
+        inputTambah.value = '100';
+        updatePreview();
+        modal.hidden = false;
+      });
+    });
+
+    inputTambah.addEventListener('input', updatePreview);
+
+    document.querySelectorAll('.quick-stok-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        inputTambah.value = chip.getAttribute('data-quick') || '100';
+        updatePreview();
+      });
+    });
+
+    document.getElementById('close-stok-modal').addEventListener('click', () => {
+      modal.hidden = true;
+    });
+
+    document.getElementById('simpan-tambah-stok').addEventListener('click', () => {
+      if (!activeCard) return;
+      const current = parseInt(activeCard.getAttribute('data-stok') || '0', 10);
+      const add = parseInt(inputTambah.value || '0', 10) || 0;
+      const next = current + add;
+      activeCard.setAttribute('data-stok', String(next));
+      const badge = activeCard.querySelector('.stok-badge');
+      if (badge) badge.textContent = formatAngka(next) + ' btl';
+
+      let total = 0;
+      cards.forEach((c) => {
+        total += parseInt(c.getAttribute('data-stok') || '0', 10);
+      });
+      if (totalHeader) totalHeader.textContent = 'Total stok gudang: ' + formatAngka(total) + ' botol';
+      modal.hidden = true;
+    });
+  </script>
+
+
+</body></html>

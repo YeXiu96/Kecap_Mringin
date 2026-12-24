@@ -1,102 +1,138 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
+  FlatList,
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
-import { MRINGIN_LOGO_IMAGE, VINTAGE_FACTORY_IMAGE } from "@/constants/productImages";
+import { MRINGIN_LOGO_IMAGE } from "@/constants/productImages";
 import { useAuth } from "@/context/AuthContext";
-import { getLocalOrders, subscribeOrders } from "@/services/orderHistoryService";
-import { ProductCatalog } from "@/components/ProductCatalog";
+import { calculateRemainingConsignment, canAccessOwnerFeature } from "@/services/domainRules";
+import {
+  fetchProducts,
+  fetchSalesInventory,
+  fetchStores,
+  subscribeProducts,
+  subscribeSalesInventory,
+} from "@/services/inventoryService";
+import { fetchNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
+import { fetchSettlements, subscribeSettlements } from "@/services/settlementService";
+import {
+  getSyncStatus,
+  subscribeSyncStatus,
+  syncAll,
+  SyncStatusSnapshot,
+} from "@/services/syncService";
+import { Product, SalesInventory, Settlement, Store } from "@/types/domain";
 
 export default function IndexScreen() {
-  const { user, signOut } = useAuth();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("Semua Varian");
-  const [orderCount, setOrderCount] = useState(0);
+  const { user, profile, signOut } = useAuth();
+  const isOwner = canAccessOwnerFeature(profile);
+  const userId = user?.id;
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [inventory, setInventory] = useState<SalesInventory[]>([]);
+  const [notes, setNotes] = useState<NoteWithItems[]>([]);
+  const [stores, setStores] = useState<Store[]>([]);
+  const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>({
+    pendingOutbox: 0,
+    failedOutbox: 0,
+    pendingMedia: 0,
+  });
+  const [refreshing, setRefreshing] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+
+  const loadDashboard = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const [pr, inv, nt, st, sl, sync] = await Promise.all([
+        fetchProducts().catch(() => []),
+        fetchSalesInventory(isOwner ? undefined : userId).catch(() => []),
+        fetchNotes().catch(() => []),
+        fetchStores().catch(() => []),
+        fetchSettlements(isOwner ? undefined : userId).catch(() => []),
+        getSyncStatus(userId).catch(() => ({ pendingOutbox: 0, failedOutbox: 0, pendingMedia: 0 })),
+      ]);
+      setProducts(pr);
+      setInventory(inv);
+      setNotes(nt);
+      setStores(st);
+      setSettlements(sl);
+      setSyncStatus(sync);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [isOwner, userId]);
 
   useFocusEffect(
     useCallback(() => {
-      let isMounted = true;
-      const refreshOrderCount = () => {
-        getLocalOrders(user?.id)
-          .then((orders) => {
-            if (isMounted) setOrderCount(orders.length);
-          })
-          .catch(() => {
-            if (isMounted) setOrderCount(0);
-          });
-      };
-
-      refreshOrderCount();
-      const unsubscribe = subscribeOrders(refreshOrderCount);
-
+      void loadDashboard();
+      const unsubProducts = subscribeProducts((p) => setProducts([...p]));
+      const unsubInv = subscribeSalesInventory((i) => setInventory([...i]));
+      const unsubNotes = subscribeNotes((n) => setNotes([...n]));
+      const unsubSettle = subscribeSettlements((s) => setSettlements([...s]));
+      const unsubSync = subscribeSyncStatus((st) => setSyncStatus(st));
       return () => {
-        isMounted = false;
-        unsubscribe();
+        unsubProducts();
+        unsubInv();
+        unsubNotes();
+        unsubSettle();
+        unsubSync();
       };
-    }, [user?.id])
+    }, [loadDashboard])
   );
 
-  const catalogHeader = useMemo(
-    () => (
-      <>
-        {/* Mobile Promo Banner Card */}
-        <View style={s.promoBanner}>
-          <Image
-            source={VINTAGE_FACTORY_IMAGE}
-            style={s.promoBgImage}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-          />
-          <View style={s.promoOverlay}>
-            <View style={s.promoBadge}>
-              <Text style={s.promoBadgeText}>★ KUALITAS TERBAIK 1958</Text>
-            </View>
-            <Text style={s.promoHeadline}>Kedelai Hitam Alami</Text>
-            <Text style={s.promoSubtext}>
-              Fermentasi tradisional tanpa bahan pengawet buatan.
-            </Text>
-          </View>
-        </View>
+  const storeMap = useMemo(() => new Map(stores.map((s) => [s.id, s.name])), [stores]);
+  const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
-        {/* Section Title */}
-        <View style={s.sectionHeader}>
-          <Text style={s.sectionTitle}>Pilihan Varian</Text>
-          <Text style={s.sectionSubtitle}>Pilih rasa khas untuk masakan Anda</Text>
-        </View>
-      </>
-    ),
-    []
+  const activeRedNotes = useMemo(
+    () =>
+      notes.filter(
+        (n) =>
+          n.note.colorStatus === "RED" &&
+          n.note.lifecycleStatus === "ACTIVE" &&
+          (isOwner || n.note.assignedSalesId === userId || n.note.creatorSalesId === userId)
+      ),
+    [notes, isOwner, userId]
   );
 
-  const fullName =
-    (user?.user_metadata?.full_name as string | undefined) ||
-    (user?.user_metadata?.callsign as string | undefined) ||
-    user?.email?.split("@")[0] ||
-    "Pelanggan";
+  const pendingSettlementsCount = useMemo(
+    () => settlements.filter((s) => s.status === "PENDING").length,
+    [settlements]
+  );
 
+  const totalSalesGood = useMemo(
+    () => inventory.reduce((sum, item) => sum + item.goodQty, 0),
+    [inventory]
+  );
+
+  const totalWarehouse = useMemo(
+    () => products.reduce((sum, p) => sum + p.warehouseStock, 0),
+    [products]
+  );
+
+  const fullName = profile?.fullName || user?.email?.split("@")[0] || "Pengguna";
   const userInitial = fullName.charAt(0).toUpperCase();
 
   const handleSignOut = () => {
     setIsProfileModalOpen(false);
     if (Platform.OS === "web") {
       if (typeof window !== "undefined" && window.confirm("Apakah Anda yakin ingin keluar dari akun?")) {
-        signOut();
+        void signOut();
       }
     } else {
       Alert.alert("Keluar Akun", "Apakah Anda yakin ingin keluar dari akun?", [
         { text: "Batal", style: "cancel" },
-        { text: "Keluar", style: "destructive", onPress: () => signOut() },
+        { text: "Keluar", style: "destructive", onPress: () => void signOut() },
       ]);
     }
   };
@@ -104,7 +140,7 @@ export default function IndexScreen() {
   return (
     <View style={s.pageWrapper}>
       <View style={s.mobileFrame}>
-        {/* 1. TOP MOBILE APP BAR */}
+        {/* TOP APP BAR */}
         <View style={s.topAppBar}>
           <View style={s.brandRow}>
             <View style={s.logoCircle}>
@@ -116,168 +152,141 @@ export default function IndexScreen() {
               />
             </View>
             <View>
-              <Text style={s.brandTitle}>Kecap Mringin</Text>
-              <Text style={s.brandSubtitle}>Warisan Tradisi Sejak 1958</Text>
+              <Text style={s.brandTitle}>Nota Sales Mringin</Text>
+              <Text style={s.brandSubtitle}>
+                {isOwner ? "Mode Owner (Admin)" : "Mode Sales Lapangan"}
+              </Text>
             </View>
           </View>
 
-          <View style={s.headerRightIcons}>
-            {/* Cart / Orders Badge Icon */}
-            <Pressable
-              onPress={() => router.push("/orders" as any)}
-              style={({ pressed }) => [s.headerIconBtn, pressed && s.btnPressed]}
-            >
-              <Text style={s.headerEmoji}>🛒</Text>
-              {orderCount > 0 && (
-                <View style={s.cartBadge}>
-                  <Text style={s.cartBadgeText}>{orderCount}</Text>
-                </View>
-              )}
-            </Pressable>
-
-            {/* Profile Avatar */}
-            <Pressable
-              onPress={() => setIsProfileModalOpen(true)}
-              style={({ pressed }) => [s.avatarBtn, pressed && s.btnPressed]}
-            >
-              <Text style={s.avatarInitial}>{userInitial}</Text>
-            </Pressable>
-          </View>
+          <Pressable onPress={() => setIsProfileModalOpen(true)} style={s.avatarBtn}>
+            <Text style={s.avatarInitial}>{userInitial}</Text>
+          </Pressable>
         </View>
 
-        {/* 2. SEARCH BAR */}
-        <View style={s.searchContainer}>
-          <View style={s.searchBar}>
-            <Text style={s.searchIcon}>🔍</Text>
-            <TextInput
-              placeholder="Cari varian kecap favorit Anda..."
-              placeholderTextColor="#9E978E"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              style={s.searchInput}
+        <FlatList
+          data={activeRedNotes}
+          keyExtractor={(item) => item.note.id}
+          contentContainerStyle={s.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void syncAll(userId, { retryFailed: true }).finally(() => void loadDashboard());
+              }}
             />
-            {searchQuery.length > 0 && (
-              <Pressable onPress={() => setSearchQuery("")} style={s.clearBtn}>
-                <Text style={s.clearBtnText}>✕</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
+          }
+          ListHeaderComponent={
+            <View style={s.headerSection}>
+              {(syncStatus.pendingOutbox > 0 || syncStatus.pendingMedia > 0 || syncStatus.failedOutbox > 0) && (
+                <Pressable
+                  style={[s.syncBanner, syncStatus.failedOutbox > 0 && s.syncBannerError]}
+                  onPress={() => void syncAll(userId, { retryFailed: true })}
+                >
+                  <Text style={s.syncText}>
+                    {syncStatus.failedOutbox > 0
+                      ? `${syncStatus.failedOutbox} data gagal sync. Ketuk untuk coba lagi.`
+                      : `Antrean offline: ${syncStatus.pendingOutbox} data, ${syncStatus.pendingMedia} foto menunggu sinyal.`}
+                  </Text>
+                </Pressable>
+              )}
 
-        {/* 3. VIRTUALIZED CATALOG CONTENT (Single FlatList, no nested ScrollView) */}
-        <View style={s.scrollArea}>
-          <ProductCatalog
-            searchQuery={searchQuery}
-            selectedCategory={selectedCategory}
-            onSelectCategory={setSelectedCategory}
-            listHeaderComponent={catalogHeader}
-          />
-        </View>
+              {/* RINGKASAN METRIK */}
+              <View style={s.metricsRow}>
+                <View style={s.metricCard}>
+                  <Text style={s.metricValue}>{isOwner ? totalWarehouse : totalSalesGood}</Text>
+                  <Text style={s.metricLabel}>{isOwner ? "Stok Gudang" : "Stok Bawaan"}</Text>
+                </View>
+                <View style={s.metricCard}>
+                  <Text style={[s.metricValue, { color: "#B42318" }]}>{activeRedNotes.length}</Text>
+                  <Text style={s.metricLabel}>Nota Merah</Text>
+                </View>
+                <View style={s.metricCard}>
+                  <Text style={[s.metricValue, { color: "#1E7D44" }]}>{pendingSettlementsCount}</Text>
+                  <Text style={s.metricLabel}>Setoran Pending</Text>
+                </View>
+              </View>
 
-        {/* 4. FIXED BOTTOM MOBILE NAVIGATION BAR */}
-        <View style={s.bottomNavBar}>
-          {/* Tab 1: Katalog */}
-          <Pressable style={s.navTab} onPress={() => {}}>
-            <Text style={[s.navTabIcon, s.navTabActive]}>🏠</Text>
-            <Text style={[s.navTabLabel, s.navTabActive]}>Katalog</Text>
-          </Pressable>
+              {/* AKSI CEPAT SESUAI ROLE */}
+              <View style={s.actionsGrid}>
+                {isOwner ? (
+                  <>
+                    <Pressable style={[s.actionBtn, { backgroundColor: "#3D1700" }]} onPress={() => router.push("/owner/products" as any)}>
+                      <Text style={s.actionText}>🏭 Produk & Serah Stok</Text>
+                    </Pressable>
+                    <Pressable style={[s.actionBtn, { backgroundColor: "#8B3A1A" }]} onPress={() => router.push("/owner/handover" as any)}>
+                      <Text style={s.actionText}>🔄 Pindah Tugas Tagih</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable style={[s.actionBtn, { backgroundColor: "#C87D20" }]} onPress={() => router.push("/notes/create" as any)}>
+                    <Text style={s.actionText}>📝 Buat Nota Distribusi</Text>
+                  </Pressable>
+                )}
+                <Pressable style={[s.actionBtn, { backgroundColor: "#5C2A0E" }]} onPress={() => router.push("/notes" as any)}>
+                  <Text style={s.actionText}>📋 Daftar Tagihan & Nota</Text>
+                </Pressable>
+                <Pressable style={[s.actionBtn, { backgroundColor: "#1E7D44" }]} onPress={() => router.push("/settlements" as any)}>
+                  <Text style={s.actionText}>💰 Setoran Harian</Text>
+                </Pressable>
+              </View>
 
-          {/* Tab 2: Riwayat Pesanan */}
-          <Pressable
-            style={s.navTab}
-            onPress={() => router.push("/orders" as any)}
-          >
-            <View style={s.tabBadgeWrap}>
-              <Text style={s.navTabIcon}>📜</Text>
-              {orderCount > 0 && (
-                <View style={s.tabBadge}>
-                  <Text style={s.tabBadgeText}>{orderCount}</Text>
+              {!isOwner && inventory.length > 0 && (
+                <View style={s.stockBox}>
+                  <Text style={s.sectionTitle}>Stok Bawaan Anda</Text>
+                  {inventory.map((inv) => (
+                    <Text key={inv.productId} style={s.stockRow}>
+                      • {productMap.get(inv.productId)?.name || "Produk"}: {inv.goodQty} layak, {inv.damagedQty} rusak
+                    </Text>
+                  ))}
                 </View>
               )}
+
+              <Text style={[s.sectionTitle, { marginTop: 6 }]}>Nota Merah (Tagihan Aktif)</Text>
             </View>
-            <Text style={s.navTabLabel}>Pesanan</Text>
-          </Pressable>
+          }
+          ListEmptyComponent={
+            <View style={s.emptyBox}>
+              <Text style={s.emptyText}>Tidak ada nota merah yang belum selesai.</Text>
+            </View>
+          }
+          renderItem={({ item }) => {
+            const remaining = item.items.reduce(
+              (sum, it) => sum + calculateRemainingConsignment(it),
+              0
+            );
+            return (
+              <Pressable
+                style={s.noteCard}
+                onPress={() => router.push(`/notes/${item.note.id}` as any)}
+              >
+                <View style={s.noteTop}>
+                  <Text style={s.storeName}>{storeMap.get(item.note.storeId) || "Toko"}</Text>
+                  <View style={s.redBadge}>
+                    <Text style={s.redBadgeText}>MERAH</Text>
+                  </View>
+                </View>
+                <Text style={s.noteMeta}>Sisa titipan: {remaining} botol</Text>
+              </Pressable>
+            );
+          }}
+        />
 
-          {/* Tab 3: Pasar Apify (External API - Modul 4) */}
-          <Pressable
-            style={s.navTab}
-            onPress={() => router.push("/market" as any)}
-          >
-            <Text style={s.navTabIcon}>🌐</Text>
-            <Text style={s.navTabLabel}>Pasar API</Text>
-          </Pressable>
-
-          {/* Tab 4: Profil / Akun */}
-          <Pressable
-            style={s.navTab}
-            onPress={() => setIsProfileModalOpen(true)}
-          >
-            <Text style={s.navTabIcon}>👤</Text>
-            <Text style={s.navTabLabel}>Akun</Text>
-          </Pressable>
-        </View>
-
-        {/* 5. USER PROFILE MODAL */}
+        {/* PROFILE MODAL */}
         <Modal
           visible={isProfileModalOpen}
           transparent
           animationType="fade"
           onRequestClose={() => setIsProfileModalOpen(false)}
         >
-          <Pressable
-            style={s.modalBackdrop}
-            onPress={() => setIsProfileModalOpen(false)}
-          >
+          <Pressable style={s.modalBackdrop} onPress={() => setIsProfileModalOpen(false)}>
             <Pressable style={s.profileSheet} onPress={(e) => e.stopPropagation()}>
-              <View style={s.sheetHandle} />
-
-              <View style={s.profileHeader}>
-                <View style={s.profileAvatarLarge}>
-                  <Text style={s.profileAvatarText}>{userInitial}</Text>
-                </View>
-                <Text style={s.profileName}>{fullName}</Text>
-                <Text style={s.profileEmail}>{user?.email || "Pengguna Aktif"}</Text>
-              </View>
-
-              <View style={s.sheetDivider} />
-
-              <Pressable
-                style={s.sheetItem}
-                onPress={() => {
-                  setIsProfileModalOpen(false);
-                  router.push("/orders" as any);
-                }}
-              >
-                <Text style={s.sheetItemIcon}>📜</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.sheetItemTitle}>Riwayat Pesanan</Text>
-                  <Text style={s.sheetItemSubtitle}>{orderCount} transaksi tercatat</Text>
-                </View>
-                <Text style={s.sheetChevron}>›</Text>
-              </Pressable>
-
-              <Pressable
-                style={s.sheetItem}
-                onPress={() => {
-                  setIsProfileModalOpen(false);
-                  router.push("/market" as any);
-                }}
-              >
-                <Text style={s.sheetItemIcon}>🌐</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.sheetItemTitle}>Data Pasar Apify</Text>
-                  <Text style={s.sheetItemSubtitle}>Integrasi API Eksternal Modul 4</Text>
-                </View>
-                <Text style={s.sheetChevron}>›</Text>
-              </Pressable>
-
-              <View style={s.sheetDivider} />
-
-              <Pressable
-                onPress={handleSignOut}
-                style={({ pressed }) => [s.sheetLogoutBtn, pressed && s.btnPressed]}
-              >
-                <Text style={s.sheetLogoutText}>🚪 Keluar dari Akun</Text>
+              <Text style={s.profileName}>{fullName}</Text>
+              <Text style={s.profileRole}>{isOwner ? "OWNER / ADMIN" : "SALES"}</Text>
+              <Text style={s.profileEmail}>{user?.email}</Text>
+              <Pressable style={s.logoutBtn} onPress={handleSignOut}>
+                <Text style={s.logoutText}>Keluar Akun</Text>
               </Pressable>
             </Pressable>
           </Pressable>
@@ -288,367 +297,58 @@ export default function IndexScreen() {
 }
 
 const s = StyleSheet.create({
-  pageWrapper: {
-    flex: 1,
-    backgroundColor: "#1F150E", // Latar netral elegan di desktop
-    alignItems: "center",
-  },
-  mobileFrame: {
-    width: "100%",
-    maxWidth: 480, // Ukuran presisi layar smartphone
-    flex: 1,
-    backgroundColor: "#FAF7F2",
-    ...Platform.select({
-      web: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.35,
-        shadowRadius: 24,
-      },
-      default: {},
-    }),
-  },
+  pageWrapper: { flex: 1, backgroundColor: "#EFEAE2", alignItems: "center" },
+  mobileFrame: { flex: 1, width: "100%", maxWidth: 480, backgroundColor: "#F8F6F1" },
   topAppBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    paddingTop: Platform.OS === "ios" ? 50 : 16,
-    paddingBottom: 12,
     paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: "#EFE8DE",
-    ...AppTheme.shadows.sm,
+    paddingVertical: 14,
+    backgroundColor: "#3D1700",
   },
-  brandRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  logoCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    overflow: "hidden",
-    borderWidth: 1.5,
-    borderColor: "#D97706",
-  },
-  logoImg: {
-    width: "100%",
-    height: "100%",
-  },
-  brandTitle: {
-    fontSize: 16,
-    fontWeight: "900",
-    color: "#2E1508",
-    lineHeight: 19,
-  },
-  brandSubtitle: {
-    fontSize: 10,
-    fontWeight: "600",
-    color: "#9E978E",
-  },
-  headerRightIcons: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  headerIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#FAF6EF",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#EAE2D5",
-    position: "relative",
-  },
-  headerEmoji: {
-    fontSize: 18,
-  },
-  btnPressed: {
-    opacity: 0.7,
-    transform: [{ scale: 0.96 }],
-  },
-  cartBadge: {
-    position: "absolute",
-    top: -2,
-    right: -2,
-    backgroundColor: "#C2410C",
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  cartBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 10,
-    fontWeight: "900",
-  },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  logoCircle: { width: 40, height: 40, borderRadius: 20, overflow: "hidden", backgroundColor: "#FFF" },
+  logoImg: { width: 40, height: 40 },
+  brandTitle: { color: "#FFF", fontWeight: "800", fontSize: 16 },
+  brandSubtitle: { color: "#E6D5C3", fontSize: 11, fontWeight: "600" },
   avatarBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: "#2E1508",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1.5,
-    borderColor: "#D97706",
-  },
-  avatarInitial: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-    fontSize: 14,
-  },
-  searchContainer: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: "#FFFFFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#EFE8DE",
-  },
-  searchBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FAF6EF",
-    borderRadius: 24,
-    paddingHorizontal: 14,
-    height: 40,
-    borderWidth: 1,
-    borderColor: "#EAE2D5",
-  },
-  searchIcon: {
-    fontSize: 13,
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: "#2E1508",
-    paddingVertical: 0,
-  },
-  clearBtn: {
-    padding: 4,
-  },
-  clearBtnText: {
-    fontSize: 12,
-    color: "#9E978E",
-  },
-  scrollArea: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 24,
-  },
-  promoBanner: {
-    height: 110,
-    borderRadius: 16,
-    overflow: "hidden",
-    position: "relative",
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#EAE2D5",
-    backgroundColor: "#2E1508",
-    ...AppTheme.shadows.sm,
-  },
-  promoBgImage: {
-    width: "100%",
-    height: "100%",
-    opacity: 0.35,
-    position: "absolute",
-  },
-  promoOverlay: {
-    flex: 1,
-    padding: 14,
-    justifyContent: "center",
-  },
-  promoBadge: {
-    alignSelf: "flex-start",
-    backgroundColor: "#D97706",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginBottom: 6,
-  },
-  promoBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 0.5,
-  },
-  promoHeadline: {
-    fontSize: 16,
-    fontWeight: "900",
-    color: "#FFFFFF",
-    lineHeight: 20,
-  },
-  promoSubtext: {
-    fontSize: 11,
-    color: "#E2D3C4",
-    marginTop: 2,
-    lineHeight: 14,
-  },
-  sectionHeader: {
-    marginBottom: 10,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: "900",
-    color: "#2E1508",
-  },
-  sectionSubtitle: {
-    fontSize: 11,
-    color: "#78716C",
-    marginTop: 1,
-  },
-  bottomNavBar: {
-    flexDirection: "row",
-    backgroundColor: "#FFFFFF",
-    borderTopWidth: 1,
-    borderTopColor: "#EFE8DE",
-    paddingVertical: 8,
-    paddingBottom: Platform.OS === "ios" ? 22 : 8,
-    ...AppTheme.shadows.md,
-  },
-  navTab: {
-    flex: 1,
+    backgroundColor: AppTheme.colors.accent,
     alignItems: "center",
     justifyContent: "center",
-    gap: 3,
   },
-  tabBadgeWrap: {
-    position: "relative",
-  },
-  tabBadge: {
-    position: "absolute",
-    top: -4,
-    right: -8,
-    backgroundColor: "#C2410C",
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 3,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  tabBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 9,
-    fontWeight: "900",
-  },
-  navTabIcon: {
-    fontSize: 18,
-    opacity: 0.5,
-  },
-  navTabLabel: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#8C827A",
-  },
-  navTabActive: {
-    opacity: 1,
-    color: "#2E1508",
-    fontWeight: "900",
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    justifyContent: "flex-end",
-  },
-  profileSheet: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === "ios" ? 40 : 24,
-    maxWidth: 480,
-    width: "100%",
-    alignSelf: "center",
-  },
-  sheetHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#E2D3C4",
-    alignSelf: "center",
-    marginBottom: 16,
-  },
-  profileHeader: {
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  profileAvatarLarge: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: "#2E1508",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "#D97706",
-    marginBottom: 8,
-  },
-  profileAvatarText: {
-    color: "#FFFFFF",
-    fontSize: 24,
-    fontWeight: "900",
-  },
-  profileName: {
-    fontSize: 16,
-    fontWeight: "900",
-    color: "#2E1508",
-  },
-  profileEmail: {
-    fontSize: 12,
-    color: "#78716C",
-    marginTop: 2,
-  },
-  sheetDivider: {
-    height: 1,
-    backgroundColor: "#F0E8DC",
-    marginVertical: 12,
-  },
-  sheetItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 10,
-    gap: 12,
-  },
-  sheetItemIcon: {
-    fontSize: 20,
-  },
-  sheetItemTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: "#2E1508",
-  },
-  sheetItemSubtitle: {
-    fontSize: 11,
-    color: "#8C827A",
-    marginTop: 1,
-  },
-  sheetChevron: {
-    fontSize: 20,
-    color: "#C4B5A5",
-  },
-  sheetLogoutBtn: {
-    backgroundColor: "#FFF1F2",
-    borderWidth: 1,
-    borderColor: "#FECDD3",
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: "center",
-    marginTop: 6,
-  },
-  sheetLogoutText: {
-    color: "#E11D48",
-    fontSize: 13,
-    fontWeight: "800",
-  },
+  avatarInitial: { color: "#FFF", fontWeight: "800", fontSize: 15 },
+  listContent: { padding: 14, paddingBottom: 40 },
+  headerSection: { gap: 12, marginBottom: 10 },
+  syncBanner: { backgroundColor: "#FFF4E5", padding: 10, borderRadius: 8, borderWidth: 1, borderColor: "#F5C27A" },
+  syncBannerError: { backgroundColor: "#FDECEC", borderColor: "#F09B95" },
+  syncText: { fontSize: 12, fontWeight: "700", color: "#3D1700" },
+  metricsRow: { flexDirection: "row", gap: 8 },
+  metricCard: { flex: 1, backgroundColor: "#FFF", padding: 12, borderRadius: 10, alignItems: "center" },
+  metricValue: { fontSize: 20, fontWeight: "900", color: "#3D1700" },
+  metricLabel: { fontSize: 11, fontWeight: "700", color: "#5C4B40", marginTop: 2 },
+  actionsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  actionBtn: { flex: 1, minWidth: "45%", padding: 11, borderRadius: 10, alignItems: "center" },
+  actionText: { color: "#FFF", fontWeight: "800", fontSize: 12 },
+  stockBox: { backgroundColor: "#FFF", padding: 12, borderRadius: 10, gap: 4 },
+  stockRow: { fontSize: 12, color: "#5C4B40" },
+  sectionTitle: { fontSize: 14, fontWeight: "800", color: "#3D1700" },
+  emptyBox: { backgroundColor: "#FFF", padding: 16, borderRadius: 10, alignItems: "center" },
+  emptyText: { fontSize: 12, color: "#7C7067" },
+  noteCard: { backgroundColor: "#FFF", padding: 12, borderRadius: 10, marginBottom: 8, gap: 4 },
+  noteTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  storeName: { fontWeight: "800", color: "#3D1700", fontSize: 14 },
+  redBadge: { backgroundColor: "#FDECEC", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  redBadgeText: { color: "#B42318", fontWeight: "800", fontSize: 11 },
+  noteMeta: { fontSize: 12, color: "#B42318", fontWeight: "700" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 },
+  profileSheet: { backgroundColor: "#FFF", borderRadius: 14, padding: 20, alignItems: "center", gap: 6 },
+  profileName: { fontSize: 18, fontWeight: "800", color: "#3D1700" },
+  profileRole: { fontSize: 12, fontWeight: "800", color: "#C87D20" },
+  profileEmail: { fontSize: 12, color: "#5C4B40", marginBottom: 10 },
+  logoutBtn: { width: "100%", backgroundColor: "#B42318", padding: 12, borderRadius: 10, alignItems: "center" },
+  logoutText: { color: "#FFF", fontWeight: "800" },
 });

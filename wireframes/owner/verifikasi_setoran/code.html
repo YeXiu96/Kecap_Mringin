@@ -1,0 +1,298 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verifikasi Setoran — Nota Sales Mringin</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#3D4FB5',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E8EBFA',
+        'on-primary-container': '#3D4FB5',
+        'surface': '#F7F8FC',
+        'surface-card': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-container-low': '#F7F8FC',
+        'surface-container': '#FFFFFF',
+        'surface-container-high': '#E8EBFA',
+        'on-surface-variant': '#5F6377',
+        'outline': '#5F6377',
+        'outline-variant': '#E2E5F1',
+        'error': '#C62828',
+        'error-container': '#FDECEC',
+        'on-error': '#FFFFFF',
+        'success': '#1B7F4B',
+        'success-container': '#E8F5EE',
+        'on-success': '#FFFFFF',
+        'warning': '#F5A623',
+        'warning-container': '#FEF4E1',
+        'on-warning': '#1F1F1F',
+        'kecap': '#3D4FB5',
+        'latar': '#F7F8FC',
+        'permukaan': '#FFFFFF',
+        'merah-nota': '#C62828',
+        'hijau': '#1B7F4B',
+        'kuning': '#F5A623',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'sheet': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'page-margin': '16px',
+        'touch-min': '48px',
+      },
+      fontFamily: {
+        'display': ['"Poppins"', 'sans-serif'],
+        'headline': ['"Poppins"', 'sans-serif'],
+        'title': ['"Poppins"', 'sans-serif'],
+        'body': ['"Poppins"', 'sans-serif'],
+        'label': ['"Poppins"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto bg-primary flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Header Biru Tinggi -->
+    <header class="bg-primary text-on-primary px-page-margin pt-gutter-lg pb-gutter-xl flex items-center gap-gutter-md">
+      <!-- COMPONENT: button-icon -->
+      <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Kembali" class="inline-flex items-center justify-center w-touch-min h-touch-min rounded-full bg-on-primary/15 text-on-primary shrink-0 hover:bg-on-primary/25 transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-on-primary">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+      </button>
+      <div class="flex flex-col min-w-0">
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-primary truncate">Verifikasi Setoran</h1>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-primary/80">Mas Hendra • 23 Des 2026</p>
+      </div>
+    </header>
+
+    <!-- Lembar Konten Bersudut Atas 28px -->
+    <main class="flex-1 bg-surface rounded-t-sheet px-page-margin pt-gutter-lg pb-40 flex flex-col gap-gutter-md">
+
+      <!-- Perbandingan Uang -->
+      <article class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+        <header class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-10 h-10 rounded-full bg-error-container text-error inline-flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">payments</span>
+            </span>
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Uang Setoran</h2>
+          </div>
+          <span data-design-text-token="label-sm" class="inline-flex items-center shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-error text-on-error font-label text-label-sm">Selisih -Rp8.000</span>
+        </header>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <div class="bg-surface rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Catatan Aplikasi</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">Rp480.000</span>
+          </div>
+          <div class="bg-error-container rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-error">Uang Diterima</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-error tabular-nums">Rp472.000</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Perbandingan Botol Sisa -->
+      <article class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+        <header class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-10 h-10 rounded-full bg-warning-container text-on-warning inline-flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">inventory_2</span>
+            </span>
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Botol Sisa Kembali</h2>
+          </div>
+          <span data-design-text-token="label-sm" class="inline-flex items-center shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-error text-on-error font-label text-label-sm">Selisih -1 botol</span>
+        </header>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <div class="bg-surface rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Catatan Aplikasi</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">85 botol</span>
+          </div>
+          <div class="bg-error-container rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-error">Barang Diterima</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-error tabular-nums">84 botol</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Perbandingan Botol Rusak -->
+      <article class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+        <header class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-10 h-10 rounded-full bg-success-container text-success inline-flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">broken_image</span>
+            </span>
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Botol Rusak / Retur</h2>
+          </div>
+          <span data-design-text-token="label-sm" class="inline-flex items-center shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-success text-on-success font-label text-label-sm">Cocok</span>
+        </header>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <div class="bg-surface rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Catatan Aplikasi</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">2 botol</span>
+          </div>
+          <div class="bg-surface rounded-md p-gutter-sm flex flex-col gap-gutter-xs">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-success">Barang Diterima</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-success tabular-nums">2 botol</span>
+          </div>
+        </div>
+      </article>
+    </main>
+
+    <!-- Sticky Bottom Actions (Pil) -->
+    <div class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 bg-surface/95 backdrop-blur-sm px-page-margin py-gutter-sm flex flex-col gap-gutter-sm">
+      <!-- COMPONENT: button-primary -->
+      <button id="btn-catat-selisih" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center min-h-touch-min px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded-full shadow-md font-label text-label-lg hover:opacity-90 active:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        <span data-design-text-token="label-lg">Catat Selisih</span>
+      </button>
+      <!-- COMPONENT: button-secondary -->
+      <a href="../setoran-owner/SetoranOwner.html" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="w-full inline-flex items-center justify-center min-h-touch-min px-gutter-lg py-gutter-sm bg-surface-card text-on-surface shadow-sm rounded-full font-label text-label-lg hover:bg-primary-container/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        <span data-design-text-token="label-lg">Konfirmasi Setoran</span>
+      </a>
+    </div>
+
+    <!-- Bottom Sheet Modal: Catat Selisih -->
+    <div id="modal-catat-selisih" role="dialog" aria-modal="true" aria-labelledby="catat-selisih-title" hidden class="fixed inset-0 z-50 bg-on-surface/50 flex items-end justify-center">
+      <div class="w-full max-w-md bg-surface rounded-t-sheet p-page-margin flex flex-col gap-gutter-md max-h-[777px] overflow-y-auto" data-stitch-vh="max-h-[777px]===max-h-[88vh]">
+        <div class="flex items-start justify-between gap-gutter-md">
+          <div class="min-w-0">
+            <h2 id="catat-selisih-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Catat Selisih</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Mas Hendra • 23 Des 2026</p>
+          </div>
+          <button id="close-selisih-modal" type="button" aria-label="Tutup" class="w-touch-min h-touch-min inline-flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container-high shrink-0">
+            <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <!-- Ringkasan Selisih -->
+        <div class="bg-error-container text-error rounded-lg p-gutter-md flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md">Selisih Terdeteksi</span>
+          <p data-design-text-token="body-md" class="font-body text-body-md tabular-nums">Uang kurang Rp8.000 • Botol sisa kurang 1 botol</p>
+        </div>
+
+        <!-- Alasan Selisih -->
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Alasan Selisih</span>
+          <div class="flex flex-wrap gap-gutter-xs" role="group" aria-label="Pilih alasan selisih">
+            <button type="button" class="alasan-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md">Salah hitung</button>
+            <button type="button" class="alasan-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-surface-card text-on-surface shadow-sm font-label text-label-md">Botol hilang / pecah</button>
+            <button type="button" class="alasan-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-surface-card text-on-surface shadow-sm font-label text-label-md">Uang dipakai sales</button>
+            <button type="button" class="alasan-chip min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-surface-card text-on-surface shadow-sm font-label text-label-md">Lainnya</button>
+          </div>
+        </div>
+
+        <!-- Tindak Lanjut -->
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Tindak Lanjut</span>
+          <div class="flex flex-col gap-gutter-xs" role="group" aria-label="Pilih tindak lanjut">
+            <button type="button" class="tindak-chip w-full min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary-container text-primary font-label text-label-md text-left flex items-center justify-between">
+              <span>Tagihkan ke setoran berikutnya</span>
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">check_circle</span>
+            </button>
+            <button type="button" class="tindak-chip w-full min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-surface-card text-on-surface shadow-sm font-label text-label-md text-left flex items-center justify-between">
+              <span>Catat sebagai kerugian gudang</span>
+              <span class="material-symbols-outlined text-title-md opacity-0" aria-hidden="true">check_circle</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Catatan Singkat -->
+        <label class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Catatan Singkat (opsional)</span>
+          <input type="text" placeholder="Contoh: 1 botol jatuh saat bongkar muat" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface-card text-on-surface placeholder:text-on-surface-variant border-0 rounded-full shadow-sm font-body text-body-md focus:outline-none focus:ring-2 focus:ring-primary">
+        </label>
+
+        <a href="../setoran-owner/SetoranOwner.html" class="w-full inline-flex items-center justify-center min-h-touch-min px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded-full shadow-md font-label text-label-lg hover:opacity-90">
+          <span data-design-text-token="label-lg">Simpan &amp; Selesaikan Verifikasi</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var modal = document.getElementById('modal-catat-selisih');
+      var openBtn = document.getElementById('btn-catat-selisih');
+      var closeBtn = document.getElementById('close-selisih-modal');
+
+      if (openBtn && modal) {
+        openBtn.addEventListener('click', function () { modal.hidden = false; });
+      }
+      if (closeBtn && modal) {
+        closeBtn.addEventListener('click', function () { modal.hidden = true; });
+      }
+
+      document.querySelectorAll('.alasan-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          document.querySelectorAll('.alasan-chip').forEach(function (c) {
+            var active = c === chip;
+            c.classList.toggle('bg-primary', active);
+            c.classList.toggle('text-on-primary', active);
+            c.classList.toggle('bg-surface-card', !active);
+            c.classList.toggle('text-on-surface', !active);
+            c.classList.toggle('shadow-sm', !active);
+          });
+        });
+      });
+
+      document.querySelectorAll('.tindak-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          document.querySelectorAll('.tindak-chip').forEach(function (c) {
+            var active = c === chip;
+            c.classList.toggle('bg-primary-container', active);
+            c.classList.toggle('text-primary', active);
+            c.classList.toggle('bg-surface-card', !active);
+            c.classList.toggle('text-on-surface', !active);
+            c.classList.toggle('shadow-sm', !active);
+            var icon = c.querySelector('.material-symbols-outlined');
+            if (icon) icon.classList.toggle('opacity-0', !active);
+          });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

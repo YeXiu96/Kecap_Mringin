@@ -1,0 +1,173 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Form Produk — Nota Sales Mringin</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#3D4FB5',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E8EBFA',
+        'on-primary-container': '#3D4FB5',
+        'surface': '#F7F8FC',
+        'surface-card': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-container-low': '#F7F8FC',
+        'surface-container': '#FFFFFF',
+        'surface-container-high': '#E8EBFA',
+        'on-surface-variant': '#5F6377',
+        'outline': '#5F6377',
+        'outline-variant': '#E2E5F1',
+        'error': '#C62828',
+        'error-container': '#FDECEC',
+        'on-error': '#FFFFFF',
+        'success': '#1B7F4B',
+        'success-container': '#E8F5EE',
+        'on-success': '#FFFFFF',
+        'warning': '#F5A623',
+        'warning-container': '#FEF4E1',
+        'on-warning': '#1F1F1F',
+        'kecap': '#3D4FB5',
+        'latar': '#F7F8FC',
+        'permukaan': '#FFFFFF',
+        'merah-nota': '#C62828',
+        'hijau': '#1B7F4B',
+        'kuning': '#F5A623',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'sheet': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'page-margin': '16px',
+        'touch-min': '48px',
+      },
+      fontFamily: {
+        'display': ['"Poppins"', 'sans-serif'],
+        'headline': ['"Poppins"', 'sans-serif'],
+        'title': ['"Poppins"', 'sans-serif'],
+        'body': ['"Poppins"', 'sans-serif'],
+        'label': ['"Poppins"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto bg-primary flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Header Biru Tinggi dengan Tombol Kembali -->
+    <header class="bg-primary text-on-primary px-page-margin pt-gutter-lg pb-gutter-xl flex items-center gap-gutter-md">
+      <a href="../produk-dan-harga/ProdukDanHarga.html" aria-label="Kembali ke Produk dan Harga" class="w-touch-min h-touch-min rounded-full bg-on-primary/15 text-on-primary inline-flex items-center justify-center shrink-0 hover:bg-on-primary/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-primary">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+      </a>
+      <div class="flex flex-col min-w-0">
+        <h1 id="form-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-primary truncate">Tambah Produk</h1>
+        <p id="form-subtitle" data-design-text-token="body-md" class="font-body text-body-md text-on-primary/80">Isi detail produk dan harga acuan</p>
+      </div>
+    </header>
+
+    <!-- Lembar Konten Bersudut Atas 28px -->
+    <main class="flex-1 bg-surface rounded-t-sheet px-page-margin pt-gutter-lg pb-28 flex flex-col gap-gutter-md">
+      <section class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-md" aria-label="Form produk">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-10 h-10 rounded-full bg-primary-container text-primary inline-flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">edit_note</span>
+          </span>
+          <h2 id="card-heading" data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Detail Produk</h2>
+        </div>
+
+        <form id="produk-form" class="flex flex-col gap-gutter-md" onsubmit="event.preventDefault();">
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Nama Produk</span>
+            <input id="input-nama" type="text" placeholder="Contoh: Kecap Mringin" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface text-on-surface placeholder:text-on-surface-variant border-0 rounded-full font-body text-body-lg focus:outline-none focus:ring-2 focus:ring-primary">
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Ukuran</span>
+            <input id="input-ukuran" type="text" placeholder="Contoh: 240 ml" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface text-on-surface placeholder:text-on-surface-variant border-0 rounded-full font-body text-body-lg focus:outline-none focus:ring-2 focus:ring-primary">
+          </label>
+
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Harga ke Toko</span>
+              <input id="input-harga" type="number" inputmode="numeric" placeholder="9500" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface text-on-surface placeholder:text-on-surface-variant border-0 rounded-full font-body text-body-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-primary">
+            </label>
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Setoran Owner</span>
+              <input id="input-setoran" type="number" inputmode="numeric" placeholder="8000" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface text-on-surface placeholder:text-on-surface-variant border-0 rounded-full font-body text-body-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-primary">
+            </label>
+          </div>
+
+          <label class="flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Stok Gudang (botol)</span>
+            <input id="input-stok" type="number" inputmode="numeric" placeholder="0" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface text-on-surface placeholder:text-on-surface-variant border-0 rounded-full font-body text-body-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-primary">
+          </label>
+        </form>
+      </section>
+    </main>
+
+    <!-- Sticky Bottom CTA (Tanpa Navbar) -->
+    <div class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 px-page-margin pb-gutter-md pt-gutter-sm bg-gradient-to-t from-surface via-surface to-transparent">
+      <a id="btn-simpan-produk" href="../produk-dan-harga/ProdukDanHarga.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center min-h-touch-min px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded-full shadow-md font-label text-label-lg hover:opacity-90 active:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        <span data-design-text-token="label-lg">Simpan Produk</span>
+      </a>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('mode');
+    if (mode === 'edit') {
+      document.getElementById('form-title').textContent = 'Ubah Produk';
+      document.getElementById('form-subtitle').textContent = 'Perbarui harga atau stok gudang';
+      document.getElementById('input-nama').value = params.get('nama') || 'Kecap Mringin';
+      document.getElementById('input-ukuran').value = params.get('ukuran') || '240 ml';
+      document.getElementById('input-harga').value = params.get('harga') || '9500';
+      document.getElementById('input-setoran').value = params.get('setoran') || '8000';
+      document.getElementById('input-stok').value = params.get('stok') || '1240';
+    }
+  </script>
+
+
+</body></html>

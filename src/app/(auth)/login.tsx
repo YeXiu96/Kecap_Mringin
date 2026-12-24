@@ -89,7 +89,7 @@ export default function LoginScreen() {
           if (isEmailConfirmationRequired) {
             showAuthAlert(
               "Pendaftaran Berhasil!",
-              "Akun berhasil dibuat. Silakan periksa email Anda untuk verifikasi atau matikan konfirmasi email di Dashboard Supabase.",
+              "Akun sales berhasil dibuat dengan status nonaktif. Silakan verifikasi email (jika diminta) lalu tunggu aktivasi dari Owner.",
               () => {
                 setIsRegistering(false);
                 setPassword("");
@@ -97,8 +97,8 @@ export default function LoginScreen() {
             );
           } else {
             showAuthAlert(
-              "Selamat Datang! 🎉",
-              "Akun Anda berhasil didaftarkan. Anda dapat langsung masuk ke katalog Kecap Mringin.",
+              "Pendaftaran Berhasil!",
+              "Akun sales Anda terdaftar dengan status nonaktif. Hubungi Owner untuk mengaktifkan akun sebelum mulai mencatat nota.",
               () => {
                 setIsRegistering(false);
               }

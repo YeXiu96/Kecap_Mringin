@@ -1,0 +1,325 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pickup Barang — Nota Sales Mringin</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#3D4FB5',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E8EBFA',
+        'on-primary-container': '#3D4FB5',
+        'surface': '#F7F8FC',
+        'surface-card': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-container-low': '#F7F8FC',
+        'surface-container': '#FFFFFF',
+        'surface-container-high': '#E8EBFA',
+        'on-surface-variant': '#5F6377',
+        'outline': '#5F6377',
+        'outline-variant': '#E2E5F1',
+        'error': '#C62828',
+        'error-container': '#FDECEC',
+        'on-error': '#FFFFFF',
+        'success': '#1B7F4B',
+        'success-container': '#E8F5EE',
+        'on-success': '#FFFFFF',
+        'warning': '#F5A623',
+        'warning-container': '#FEF4E1',
+        'on-warning': '#1F1F1F',
+        'kecap': '#3D4FB5',
+        'latar': '#F7F8FC',
+        'permukaan': '#FFFFFF',
+        'merah-nota': '#C62828',
+        'hijau': '#1B7F4B',
+        'kuning': '#F5A623',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'sheet': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'page-margin': '16px',
+        'touch-min': '48px',
+      },
+      fontFamily: {
+        'display': ['"Poppins"', 'sans-serif'],
+        'headline': ['"Poppins"', 'sans-serif'],
+        'title': ['"Poppins"', 'sans-serif'],
+        'body': ['"Poppins"', 'sans-serif'],
+        'label': ['"Poppins"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto bg-primary flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Header Biru Tinggi dengan Tombol Kembali dalam Lingkaran -->
+    <header class="bg-primary text-on-primary px-page-margin pt-gutter-lg pb-gutter-xl flex items-center gap-gutter-md">
+      <a href="#" aria-label="Kembali ke Menu Sales" class="w-touch-min h-touch-min rounded-full bg-on-primary/15 text-on-primary inline-flex items-center justify-center shrink-0 hover:bg-on-primary/25 transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+      </a>
+      <div class="flex flex-col min-w-0">
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-primary truncate">Pickup Barang</h1>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-primary/80">Ambil bawaan atau kembalikan sisa</p>
+      </div>
+    </header>
+
+    <!-- Lembar Konten Bersudut Atas 28px -->
+    <main class="flex-1 bg-surface rounded-t-sheet px-page-margin pt-gutter-lg pb-28 flex flex-col gap-gutter-md">
+      <!-- Banner Konfirmasi -->
+      <div id="pickup-feedback" hidden role="status" class="bg-success text-on-success rounded-lg p-gutter-md shadow-sm flex items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-title-md shrink-0" aria-hidden="true">check_circle</span>
+        <span id="pickup-feedback-text" data-design-text-token="label-md" class="font-label text-label-md">Stok bawaan berhasil diperbarui.</span>
+      </div>
+
+      <!-- Pilih Aksi: Ambil Barang / Kembalikan Sisa (Pil) -->
+      <section aria-label="Jenis pergerakan stok" class="bg-surface-card rounded-full p-1 shadow-sm grid grid-cols-2 gap-1">
+        <button type="button" id="mode-ambil" class="mode-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md inline-flex items-center justify-center gap-gutter-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">add_box</span>
+          <span data-design-text-token="label-md">Ambil Barang</span>
+        </button>
+        <button type="button" id="mode-kembali" class="mode-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-transparent text-on-surface-variant font-label text-label-md inline-flex items-center justify-center gap-gutter-xs hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">assignment_return</span>
+          <span data-design-text-token="label-md">Kembalikan</span>
+        </button>
+      </section>
+
+      <!-- Pilih Produk (Kartu Putih Tanpa Garis Tepi) -->
+      <div class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-10 h-10 rounded-full bg-primary-container text-primary inline-flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">inventory_2</span>
+          </span>
+          <label for="product-select" data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Pilih Produk</label>
+        </div>
+        <select id="product-select" class="w-full min-h-touch-min px-gutter-md py-gutter-sm bg-surface text-on-surface border-0 rounded-full font-body text-body-lg focus:outline-none focus:ring-2 focus:ring-primary">
+          <option>Kecap Manis 240 ml</option>
+          <option>Kecap Manis 600 ml</option>
+          <option>Kecap Asin 240 ml</option>
+        </select>
+      </div>
+
+      <!-- Jumlah Botol (Stepper Membulat) -->
+      <div class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-10 h-10 rounded-full bg-warning-container text-on-warning inline-flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">local_shipping</span>
+          </span>
+          <span id="qty-label" data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Jumlah Diambil dari Gudang</span>
+        </div>
+        <!-- COMPONENT: stepper -->
+        <div data-component-id="stepper" data-component-type="stepper" class="bg-surface rounded-full p-gutter-xs flex items-center justify-between gap-gutter-md">
+          <button type="button" id="qty-minus" aria-label="Kurangi jumlah" class="w-touch-min h-touch-min inline-flex items-center justify-center rounded-full bg-surface-card text-primary shadow-sm hover:bg-primary-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">remove</span>
+          </button>
+          <div class="flex items-baseline gap-gutter-xs">
+            <span id="qty-value" data-design-text-token="display-md" class="font-display text-display-md text-on-surface tabular-nums">20</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">botol</span>
+          </div>
+          <button type="button" id="qty-plus" aria-label="Tambah jumlah" class="w-touch-min h-touch-min inline-flex items-center justify-center rounded-full bg-surface-card text-primary shadow-sm hover:bg-primary-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Ringkasan Dampak Stok Sales & Gudang (Kartu Putih Tanpa Garis Tepi) -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card rounded-lg p-gutter-md shadow-sm flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-10 h-10 rounded-full bg-primary-container text-primary inline-flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">backpack</span>
+            </span>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Stok Bawaan Saat Ini</span>
+          </div>
+          <span id="current-sales-stock" data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums shrink-0">85 botol</span>
+        </div>
+
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span id="delta-icon-wrap" class="w-10 h-10 rounded-full bg-success-container text-success inline-flex items-center justify-center shrink-0">
+              <span id="delta-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">trending_up</span>
+            </span>
+            <span id="delta-label" data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Diambil dari Gudang</span>
+          </div>
+          <span id="delta-value" data-design-text-token="title-md" class="font-title text-title-md text-success tabular-nums shrink-0">+20 botol</span>
+        </div>
+
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-10 h-10 rounded-full bg-warning-container text-on-warning inline-flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">warehouse</span>
+            </span>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Sisa Stok Gudang</span>
+          </div>
+          <span id="warehouse-stock" data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums shrink-0">1.220 botol</span>
+        </div>
+      </article>
+    </main>
+
+    <!-- Sticky Bottom CTA (Tombol Pil) -->
+    <div class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 bg-surface/95 backdrop-blur-sm px-page-margin py-gutter-sm">
+      <!-- COMPONENT: button-primary -->
+      <button id="submit-pickup" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-touch-min px-gutter-lg py-gutter-sm bg-primary text-on-primary rounded-full shadow-md font-label text-label-lg transition-opacity duration-state-change ease-state-change hover:opacity-90 active:opacity-80">
+        <span id="submit-label" data-design-text-token="label-lg">Konfirmasi Ambil Barang</span>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var mode = 'ambil';
+      var salesStock = 85;
+      var warehouseStock = 1240;
+      var qty = 20;
+
+      var modeAmbil = document.getElementById('mode-ambil');
+      var modeKembali = document.getElementById('mode-kembali');
+      var qtyLabel = document.getElementById('qty-label');
+      var qtyValue = document.getElementById('qty-value');
+      var qtyMinus = document.getElementById('qty-minus');
+      var qtyPlus = document.getElementById('qty-plus');
+      var currentSalesEl = document.getElementById('current-sales-stock');
+      var deltaLabel = document.getElementById('delta-label');
+      var deltaValue = document.getElementById('delta-value');
+      var deltaIconWrap = document.getElementById('delta-icon-wrap');
+      var deltaIcon = document.getElementById('delta-icon');
+      var finalSalesEl = document.getElementById('final-sales-stock');
+      var heroSubtext = document.getElementById('hero-subtext');
+      var warehouseEl = document.getElementById('warehouse-stock');
+      var submitBtn = document.getElementById('submit-pickup');
+      var submitLabel = document.getElementById('submit-label');
+      var feedback = document.getElementById('pickup-feedback');
+      var feedbackText = document.getElementById('pickup-feedback-text');
+
+      function formatNum(n) {
+        return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      }
+
+      function render() {
+        var isAmbil = mode === 'ambil';
+        modeAmbil.className = isAmbil
+          ? 'mode-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md inline-flex items-center justify-center gap-gutter-xs transition-colors duration-state-change'
+          : 'mode-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-transparent text-on-surface-variant font-label text-label-md inline-flex items-center justify-center gap-gutter-xs hover:text-on-surface transition-colors duration-state-change';
+
+        modeKembali.className = !isAmbil
+          ? 'mode-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md inline-flex items-center justify-center gap-gutter-xs transition-colors duration-state-change'
+          : 'mode-btn min-h-touch-min px-gutter-md py-gutter-xs rounded-full bg-transparent text-on-surface-variant font-label text-label-md inline-flex items-center justify-center gap-gutter-xs hover:text-on-surface transition-colors duration-state-change';
+
+        if (!isAmbil && qty > salesStock && salesStock > 0) qty = salesStock;
+        qtyValue.textContent = qty;
+        currentSalesEl.textContent = salesStock + ' botol';
+        if (heroSubtext) heroSubtext.textContent = 'Dari stok awal ' + salesStock + ' botol';
+
+        if (isAmbil) {
+          qtyLabel.textContent = 'Jumlah Diambil dari Gudang';
+          deltaLabel.textContent = 'Diambil dari Gudang';
+          deltaValue.textContent = '+' + qty + ' botol';
+          deltaValue.className = 'font-title text-title-md text-success tabular-nums shrink-0';
+          deltaIconWrap.className = 'w-10 h-10 rounded-full bg-success-container text-success inline-flex items-center justify-center shrink-0';
+          deltaIcon.textContent = 'trending_up';
+          if (finalSalesEl) finalSalesEl.textContent = (salesStock + qty) + ' botol';
+          warehouseEl.textContent = formatNum(Math.max(0, warehouseStock - qty)) + ' botol';
+          submitLabel.textContent = 'Konfirmasi Ambil Barang';
+        } else {
+          qtyLabel.textContent = 'Jumlah Sisa Dikembalikan';
+          deltaLabel.textContent = 'Dikembalikan ke Gudang';
+          deltaValue.textContent = '-' + qty + ' botol';
+          deltaValue.className = 'font-title text-title-md text-error tabular-nums shrink-0';
+          deltaIconWrap.className = 'w-10 h-10 rounded-full bg-error-container text-error inline-flex items-center justify-center shrink-0';
+          deltaIcon.textContent = 'trending_down';
+          if (finalSalesEl) finalSalesEl.textContent = Math.max(0, salesStock - qty) + ' botol';
+          warehouseEl.textContent = formatNum(warehouseStock + qty) + ' botol';
+          submitLabel.textContent = 'Konfirmasi Pengembalian';
+        }
+      }
+
+      modeAmbil.addEventListener('click', function () {
+        mode = 'ambil';
+        qty = 20;
+        render();
+      });
+
+      modeKembali.addEventListener('click', function () {
+        mode = 'kembali';
+        if (salesStock === 0) salesStock = 85;
+        qty = Math.min(15, salesStock);
+        render();
+      });
+
+      qtyMinus.addEventListener('click', function () {
+        if (qty > 1) {
+          qty -= 1;
+          render();
+        }
+      });
+
+      qtyPlus.addEventListener('click', function () {
+        if (mode === 'kembali' && qty >= salesStock) return;
+        qty += 1;
+        render();
+      });
+
+      submitBtn.addEventListener('click', function () {
+        if (mode === 'ambil') {
+          salesStock += qty;
+          warehouseStock = Math.max(0, warehouseStock - qty);
+          feedbackText.textContent = qty + ' botol berhasil ditambahkan ke stok bawaan.';
+        } else {
+          var returned = Math.min(qty, salesStock);
+          salesStock -= returned;
+          warehouseStock += returned;
+          feedbackText.textContent = returned + ' botol sisa berhasil dikembalikan ke gudang.';
+        }
+        feedback.hidden = false;
+        render();
+      });
+
+      render();
+    })();
+  </script>
+
+
+</body></html>
