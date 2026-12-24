@@ -1,17 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
-  Image,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { Image } from "expo-image";
+import { router, useFocusEffect } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
 import { MRINGIN_LOGO_IMAGE, VINTAGE_FACTORY_IMAGE } from "@/constants/productImages";
 import { useAuth } from "@/context/AuthContext";
@@ -25,11 +24,53 @@ export default function IndexScreen() {
   const [orderCount, setOrderCount] = useState(0);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
-  useEffect(() => {
-    getOrderHistory(user?.id)
-      .then((orders) => setOrderCount(orders.length))
-      .catch(() => setOrderCount(0));
-  }, [user?.id]);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      getOrderHistory(user?.id)
+        .then((orders) => {
+          if (active) setOrderCount(orders.length);
+        })
+        .catch(() => {
+          if (active) setOrderCount(0);
+        });
+      return () => {
+        active = false;
+      };
+    }, [user?.id])
+  );
+
+  const catalogHeader = useMemo(
+    () => (
+      <>
+        {/* Mobile Promo Banner Card */}
+        <View style={s.promoBanner}>
+          <Image
+            source={VINTAGE_FACTORY_IMAGE}
+            style={s.promoBgImage}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+          />
+          <View style={s.promoOverlay}>
+            <View style={s.promoBadge}>
+              <Text style={s.promoBadgeText}>★ KUALITAS TERBAIK 1958</Text>
+            </View>
+            <Text style={s.promoHeadline}>Kedelai Hitam Alami</Text>
+            <Text style={s.promoSubtext}>
+              Fermentasi tradisional tanpa bahan pengawet buatan.
+            </Text>
+          </View>
+        </View>
+
+        {/* Section Title */}
+        <View style={s.sectionHeader}>
+          <Text style={s.sectionTitle}>Pilihan Varian</Text>
+          <Text style={s.sectionSubtitle}>Pilih rasa khas untuk masakan Anda</Text>
+        </View>
+      </>
+    ),
+    []
+  );
 
   const fullName =
     (user?.user_metadata?.full_name as string | undefined) ||
@@ -60,7 +101,12 @@ export default function IndexScreen() {
         <View style={s.topAppBar}>
           <View style={s.brandRow}>
             <View style={s.logoCircle}>
-              <Image source={MRINGIN_LOGO_IMAGE} style={s.logoImg} resizeMode="cover" />
+              <Image
+                source={MRINGIN_LOGO_IMAGE}
+                style={s.logoImg}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+              />
             </View>
             <View>
               <Text style={s.brandTitle}>Kecap Mringin</Text>
@@ -111,43 +157,15 @@ export default function IndexScreen() {
           </View>
         </View>
 
-        {/* 3. SCROLLABLE CATALOG CONTENT */}
-        <ScrollView
-          style={s.scrollArea}
-          contentContainerStyle={s.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Mobile Promo Banner Card */}
-          <View style={s.promoBanner}>
-            <Image
-              source={VINTAGE_FACTORY_IMAGE}
-              style={s.promoBgImage}
-              resizeMode="cover"
-            />
-            <View style={s.promoOverlay}>
-              <View style={s.promoBadge}>
-                <Text style={s.promoBadgeText}>★ KUALITAS TERBAIK 1958</Text>
-              </View>
-              <Text style={s.promoHeadline}>Kedelai Hitam Alami</Text>
-              <Text style={s.promoSubtext}>
-                Fermentasi tradisional tanpa bahan pengawet buatan.
-              </Text>
-            </View>
-          </View>
-
-          {/* Section Title */}
-          <View style={s.sectionHeader}>
-            <Text style={s.sectionTitle}>Pilihan Varian</Text>
-            <Text style={s.sectionSubtitle}>Pilih rasa khas untuk masakan Anda</Text>
-          </View>
-
-          {/* 2-Column Product Catalog */}
+        {/* 3. VIRTUALIZED CATALOG CONTENT (Single FlatList, no nested ScrollView) */}
+        <View style={s.scrollArea}>
           <ProductCatalog
             searchQuery={searchQuery}
             selectedCategory={selectedCategory}
             onSelectCategory={setSelectedCategory}
+            listHeaderComponent={catalogHeader}
           />
-        </ScrollView>
+        </View>
 
         {/* 4. FIXED BOTTOM MOBILE NAVIGATION BAR */}
         <View style={s.bottomNavBar}>
