@@ -15,10 +15,9 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
 import { getProductImage } from "@/constants/productImages";
-import { productData } from "@/constants/productData";
 import { useAuth } from "@/context/AuthContext";
 import { saveOrder } from "@/services/orderHistoryService";
-import { processOrderTransaction, validatePromoCode } from "@/services/orderService";
+import { getProductById, processOrderTransaction, validatePromoCode } from "@/services/orderService";
 import { OrderReceipt, PromoDiscount } from "@/types/order";
 import { formatOrderCode } from "@/utils/formatters";
 
@@ -45,7 +44,7 @@ export default function ProductDetailScreen() {
     sizeMl?: string;
   }>();
 
-  const foundProduct = productData.find((p) => p.id === (params.id || "1"));
+  const foundProduct = getProductById(params.id || "1");
   const initialStock = foundProduct
     ? foundProduct.stock
     : params.stock !== undefined

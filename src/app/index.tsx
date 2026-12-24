@@ -14,7 +14,7 @@ import { router, useFocusEffect } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
 import { MRINGIN_LOGO_IMAGE, VINTAGE_FACTORY_IMAGE } from "@/constants/productImages";
 import { useAuth } from "@/context/AuthContext";
-import { getOrderHistory } from "@/services/orderHistoryService";
+import { getLocalOrders, subscribeOrders } from "@/services/orderHistoryService";
 import { ProductCatalog } from "@/components/ProductCatalog";
 
 export default function IndexScreen() {
@@ -26,16 +26,23 @@ export default function IndexScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      getOrderHistory(user?.id)
-        .then((orders) => {
-          if (active) setOrderCount(orders.length);
-        })
-        .catch(() => {
-          if (active) setOrderCount(0);
-        });
+      let isMounted = true;
+      const refreshOrderCount = () => {
+        getLocalOrders(user?.id)
+          .then((orders) => {
+            if (isMounted) setOrderCount(orders.length);
+          })
+          .catch(() => {
+            if (isMounted) setOrderCount(0);
+          });
+      };
+
+      refreshOrderCount();
+      const unsubscribe = subscribeOrders(refreshOrderCount);
+
       return () => {
-        active = false;
+        isMounted = false;
+        unsubscribe();
       };
     }, [user?.id])
   );

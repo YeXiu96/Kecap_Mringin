@@ -1,6 +1,35 @@
 import * as Crypto from "expo-crypto";
 import { productData } from "@/constants/productData";
 import { OrderReceipt, OrderRequest, PromoDiscount } from "@/types/order";
+import { Product } from "@/types/product";
+
+// ============================================================================
+// IMMUTABLE PRODUCT STORE & EVENT EMITTER (Bab 14: Event-Driven Changes)
+// ============================================================================
+let productsState: readonly Product[] = productData.map((p) => ({ ...p }));
+const productListeners = new Set<(products: readonly Product[]) => void>();
+
+export function getProducts(): Product[] {
+  return productsState.map((p) => ({ ...p }));
+}
+
+export function getProductById(productId: string): Product | undefined {
+  const found = productsState.find((p) => p.id === productId);
+  return found ? { ...found } : undefined;
+}
+
+export function subscribeProducts(listener: (products: readonly Product[]) => void): () => void {
+  productListeners.add(listener);
+  return () => {
+    productListeners.delete(listener);
+  };
+}
+
+function setProductsState(nextProducts: readonly Product[]): void {
+  productsState = nextProducts;
+  const snapshot = getProducts();
+  productListeners.forEach((listener) => listener(snapshot));
+}
 
 // ============================================================================
 // 1. PRE-BUILT ASYNC FUNCTION WRAPPER
@@ -48,11 +77,11 @@ export function validatePromoCode(code: string): Promise<PromoDiscount> {
   });
 }
 
-// Fungsi Promise untuk mengecek dan mengurangi stok produk secara nyata
+// Fungsi Promise untuk mengecek dan mengurangi stok produk secara immutable & event-driven
 export function validateAndDeductStock(productId: string, quantity: number): Promise<number> {
   return new Promise((resolve, reject) => {
     setTimeout(() => {
-      const product = productData.find((p) => p.id === productId);
+      const product = productsState.find((p) => p.id === productId);
 
       if (!product) {
         reject(new Error("Produk tidak ditemukan di gudang."));
@@ -80,21 +109,29 @@ export function validateAndDeductStock(productId: string, quantity: number): Pro
         return;
       }
 
-      // Jika stok mencukupi, kurangi stok dan panggil resolve() dengan sisa stok terbaru
-      product.stock -= quantity;
-      product.inStock = product.stock > 0;
-      resolve(product.stock);
+      // Buat snapshot baru secara immutable lalu pancarkan perubahan ke subscriber
+      const nextStock = product.stock - quantity;
+      setProductsState(
+        productsState.map((p) =>
+          p.id === productId ? { ...p, stock: nextStock, inStock: nextStock > 0 } : p
+        )
+      );
+      resolve(nextStock);
     }, 800);
   });
 }
 
 export function restoreProductStock(productName: string, quantity: number): void {
-  const product = productData.find(
+  const target = productsState.find(
     (p) => p.name.toLowerCase() === productName.toLowerCase() || productName.toLowerCase().includes(p.name.toLowerCase())
   );
-  if (product) {
-    product.stock += quantity;
-    product.inStock = product.stock > 0;
+  if (target) {
+    const nextStock = target.stock + quantity;
+    setProductsState(
+      productsState.map((p) =>
+        p.id === target.id ? { ...p, stock: nextStock, inStock: nextStock > 0 } : p
+      )
+    );
   }
 }
 

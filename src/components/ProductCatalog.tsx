@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   FlatList,
   Platform,
@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
-import { productData } from "@/constants/productData";
+import { getProducts, subscribeProducts } from "@/services/orderService";
 import { ProductCard } from "@/components/productCard";
 import { Product } from "@/types/product";
 
@@ -29,7 +29,7 @@ export function ProductCatalog({
   onSelectCategory: setControlledCategory,
   listHeaderComponent,
 }: ProductCatalogProps) {
-  const [products, setProducts] = useState<Product[]>(() => [...productData]);
+  const [products, setProducts] = useState<Product[]>(() => getProducts());
   const [localCategory, setLocalCategory] = useState("Semua Varian");
   const [sortOption, setSortOption] = useState<"DEFAULT" | "CHEAPEST" | "EXPENSIVE">("DEFAULT");
 
@@ -37,9 +37,15 @@ export function ProductCatalog({
   const setActiveCategory = setControlledCategory || setLocalCategory;
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
+  useEffect(() => {
+    return subscribeProducts((updated) => {
+      setProducts([...updated]);
+    });
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
-      setProducts([...productData]);
+      setProducts(getProducts());
     }, [])
   );
 
