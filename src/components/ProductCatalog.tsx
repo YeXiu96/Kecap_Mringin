@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useDeferredValue, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,32 +14,28 @@ import { productData } from "@/constants/productData";
 import { ProductCard } from "@/components/productCard";
 import { Product } from "@/types/product";
 
+const CATEGORIES = ["Semua Varian", "Manis", "Asin", "Inggris", "Pedas"] as const;
+
 interface ProductCatalogProps {
   searchQuery?: string;
   selectedCategory?: string;
   onSelectCategory?: (category: string) => void;
+  listHeaderComponent?: React.ReactNode;
 }
 
 export function ProductCatalog({
   searchQuery = "",
   selectedCategory: controlledCategory,
   onSelectCategory: setControlledCategory,
+  listHeaderComponent,
 }: ProductCatalogProps) {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [products, setProducts] = useState<Product[]>(() => [...productData]);
   const [localCategory, setLocalCategory] = useState("Semua Varian");
   const [sortOption, setSortOption] = useState<"DEFAULT" | "CHEAPEST" | "EXPENSIVE">("DEFAULT");
 
   const activeCategory = controlledCategory || localCategory;
   const setActiveCategory = setControlledCategory || setLocalCategory;
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setProducts([...productData]);
-      setLoading(false);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, []);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
 
   useFocusEffect(
     useCallback(() => {
@@ -47,34 +43,38 @@ export function ProductCatalog({
     }, [])
   );
 
-  const categories = ["Semua Varian", "Manis", "Asin", "Inggris", "Pedas"];
+  const filtered = useMemo(() => {
+    const query = deferredSearchQuery.trim().toLowerCase();
+    const categoryLower = activeCategory.toLowerCase();
 
-  // Filter & Search
-  let filtered = products.filter((p) => {
-    const matchesSearch =
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.variant.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase()));
+    const matched = products.filter((p) => {
+      const matchesSearch =
+        !query ||
+        p.name.toLowerCase().includes(query) ||
+        p.variant.toLowerCase().includes(query) ||
+        Boolean(p.description && p.description.toLowerCase().includes(query));
 
-    const matchesCategory =
-      activeCategory === "Semua Varian" ||
-      p.variant.toLowerCase() === activeCategory.toLowerCase();
+      const matchesCategory =
+        activeCategory === "Semua Varian" ||
+        p.variant.toLowerCase() === categoryLower;
 
-    return matchesSearch && matchesCategory;
-  });
+      return matchesSearch && matchesCategory;
+    });
 
-  // Sorting
-  if (sortOption === "CHEAPEST") {
-    filtered = [...filtered].sort((a, b) => a.price - b.price);
-  } else if (sortOption === "EXPENSIVE") {
-    filtered = [...filtered].sort((a, b) => b.price - a.price);
-  }
+    if (sortOption === "CHEAPEST") {
+      return [...matched].sort((a, b) => a.price - b.price);
+    }
+    if (sortOption === "EXPENSIVE") {
+      return [...matched].sort((a, b) => b.price - a.price);
+    }
+    return matched;
+  }, [products, deferredSearchQuery, activeCategory, sortOption]);
 
-  const toggleSort = () => {
-    if (sortOption === "DEFAULT") setSortOption("CHEAPEST");
-    else if (sortOption === "CHEAPEST") setSortOption("EXPENSIVE");
-    else setSortOption("DEFAULT");
-  };
+  const toggleSort = useCallback(() => {
+    setSortOption((prev) =>
+      prev === "DEFAULT" ? "CHEAPEST" : prev === "CHEAPEST" ? "EXPENSIVE" : "DEFAULT"
+    );
+  }, []);
 
   const sortLabel =
     sortOption === "CHEAPEST"
@@ -83,72 +83,81 @@ export function ProductCatalog({
         ? "Termahal"
         : "Urutkan";
 
-  if (loading) {
-    return (
-      <View style={s.centerBox}>
-        <ActivityIndicator size="large" color="#2E1508" />
-        <Text style={s.loadingText}>Menyiapkan katalog pilihan...</Text>
+  const keyExtractor = useCallback((item: Product) => item.id, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: Product }) => (
+      <View style={s.gridItem}>
+        <ProductCard item={item} />
       </View>
-    );
-  }
+    ),
+    []
+  );
+
+  const headerElement = useMemo(
+    () => (
+      <View>
+        {listHeaderComponent}
+        {/* Category Pills & Sort Bar */}
+        <View style={s.filterSortRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={s.pillsScroll}
+          >
+            {CATEGORIES.map((cat) => {
+              const isActive = activeCategory === cat;
+              return (
+                <Pressable
+                  key={cat}
+                  onPress={() => setActiveCategory(cat)}
+                  style={[s.catPill, isActive && s.catPillActive]}
+                >
+                  <Text style={[s.catText, isActive && s.catTextActive]}>
+                    {cat}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <Pressable onPress={toggleSort} style={s.sortBtn}>
+            <Text style={s.sortIcon}>≡</Text>
+            <Text style={s.sortText}>{sortLabel} ▾</Text>
+          </Pressable>
+        </View>
+      </View>
+    ),
+    [listHeaderComponent, activeCategory, setActiveCategory, toggleSort, sortLabel]
+  );
 
   return (
-    <View style={s.container}>
-      {/* Category Pills & Sort Bar (Sesuai Gambar 2) */}
-      <View style={s.filterSortRow}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={s.pillsScroll}
-        >
-          {categories.map((cat) => {
-            const isActive = activeCategory === cat;
-            return (
-              <Pressable
-                key={cat}
-                onPress={() => setActiveCategory(cat)}
-                style={[s.catPill, isActive && s.catPillActive]}
-              >
-                <Text style={[s.catText, isActive && s.catTextActive]}>
-                  {cat}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        <Pressable onPress={toggleSort} style={s.sortBtn}>
-          <Text style={s.sortIcon}>≡</Text>
-          <Text style={s.sortText}>{sortLabel} ▾</Text>
-        </Pressable>
-      </View>
-
-      {/* Grid of Product Cards */}
-      <FlatList
-        key="mobile-grid-2"
-        data={filtered}
-        numColumns={2}
-        columnWrapperStyle={s.columnWrapper}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <View style={s.gridItem}>
-            <ProductCard item={item} />
-          </View>
-        )}
-        contentContainerStyle={s.listContent}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          <View style={s.emptyBox}>
-            <Text style={s.emptyIcon}>🥫</Text>
-            <Text style={s.emptyTitle}>Produk Tidak Ditemukan</Text>
-            <Text style={s.emptyDesc}>
-              Tidak ada produk pada kategori &quot;{activeCategory}&quot;
-              {searchQuery ? ` dengan kata kunci "${searchQuery}"` : ""}.
-            </Text>
-          </View>
-        }
-      />
-    </View>
+    <FlatList
+      style={s.container}
+      key="mobile-grid-2"
+      data={filtered}
+      numColumns={2}
+      columnWrapperStyle={s.columnWrapper}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      ListHeaderComponent={headerElement}
+      contentContainerStyle={s.listContent}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={6}
+      maxToRenderPerBatch={6}
+      windowSize={5}
+      removeClippedSubviews={Platform.OS === "android"}
+      ListEmptyComponent={
+        <View style={s.emptyBox}>
+          <Text style={s.emptyIcon}>🥫</Text>
+          <Text style={s.emptyTitle}>Produk Tidak Ditemukan</Text>
+          <Text style={s.emptyDesc}>
+            Tidak ada produk pada kategori &quot;{activeCategory}&quot;
+            {searchQuery ? ` dengan kata kunci "${searchQuery}"` : ""}.
+          </Text>
+        </View>
+      }
+    />
   );
 }
 
@@ -209,7 +218,9 @@ const s = StyleSheet.create({
     color: "#2E1508",
   },
   listContent: {
-    paddingBottom: 40,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 24,
   },
   columnWrapper: {
     gap: 12,

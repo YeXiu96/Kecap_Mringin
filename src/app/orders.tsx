@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Platform,
   Pressable,
   RefreshControl,
@@ -11,6 +10,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
 import { getProductImage } from "@/constants/productImages";
@@ -179,7 +179,8 @@ export default function OrderHistoryScreen() {
             <Image
               source={getProductImage(item.productName)}
               style={s.bottleImage}
-              resizeMode="cover"
+              contentFit="cover"
+              cachePolicy="memory-disk"
             />
           </View>
           <View style={s.itemDetails}>
@@ -306,6 +307,10 @@ export default function OrderHistoryScreen() {
           renderItem={renderOrderItem}
           contentContainerStyle={s.listContent}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === "android"}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

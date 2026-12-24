@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -48,6 +48,39 @@ export default function MarketScreen() {
     setLoading(true);
     setReloadKey((k) => k + 1);
   };
+
+  const keyExtractor = useCallback((item: MarketProduct) => item.id, []);
+
+  const renderMarketItem = useCallback(
+    ({ item }: { item: MarketProduct }) => (
+      <Pressable
+        onPress={() => Linking.openURL(item.link)}
+        style={({ pressed }) => [s.card, pressed && s.cardPressed]}
+      >
+        <Image
+          source={{ uri: item.imageUrl }}
+          style={s.image}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={150}
+        />
+        <View style={{ flex: 1 }}>
+          <Text style={s.title} numberOfLines={2}>
+            {item.name}
+          </Text>
+          <Text style={s.meta}>
+            {item.packaging} • {item.sizeMl} ml
+          </Text>
+          <View style={s.priceRow}>
+            <Text style={s.price}>€{item.priceEur.toFixed(2)}</Text>
+            <Text style={s.perLiter}>€{item.pricePerLiterEur.toFixed(2)} / L</Text>
+          </View>
+        </View>
+        <Text style={s.linkArrow}>↗</Text>
+      </Pressable>
+    ),
+    []
+  );
 
   if (loading) {
     return (
@@ -117,8 +150,12 @@ export default function MarketScreen() {
           style={s.container}
           contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
           data={products}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === "android"}
           ListHeaderComponent={
             <View style={s.headerBox}>
               <Text style={s.headerTitleMain}>Pasar Global Kecap Mringin</Text>
@@ -133,27 +170,7 @@ export default function MarketScreen() {
               <Text style={s.emptyText}>Belum ada data pasar tersedia.</Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => Linking.openURL(item.link)}
-              style={({ pressed }) => [s.card, pressed && s.cardPressed]}
-            >
-              <Image source={{ uri: item.imageUrl }} style={s.image} contentFit="cover" />
-              <View style={{ flex: 1 }}>
-                <Text style={s.title} numberOfLines={2}>
-                  {item.name}
-                </Text>
-                <Text style={s.meta}>
-                  {item.packaging} • {item.sizeMl} ml
-                </Text>
-                <View style={s.priceRow}>
-                  <Text style={s.price}>€{item.priceEur.toFixed(2)}</Text>
-                  <Text style={s.perLiter}>€{item.pricePerLiterEur.toFixed(2)} / L</Text>
-                </View>
-              </View>
-              <Text style={s.linkArrow}>↗</Text>
-            </Pressable>
-          )}
+          renderItem={renderMarketItem}
         />
       </View>
     </View>

@@ -1,19 +1,28 @@
-import React, { useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import React, { memo, useCallback, useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
 import { router } from "expo-router";
 import { AppTheme } from "@/constants/appTheme";
 import { getProductImage } from "@/constants/productImages";
 import { Product } from "@/types/product";
+
+const VARIANT_STYLES: Record<string, { bg: string; text: string }> = {
+  manis: { bg: "#FFF1EB", text: "#C2410C" },
+  asin: { bg: "#ECFDF5", text: "#059669" },
+  inggris: { bg: "#FEF3C7", text: "#B45309" },
+  pedas: { bg: "#FFE4E6", text: "#E11D48" },
+};
+const DEFAULT_VARIANT_STYLE = { bg: "#F3EFE6", text: "#6A625B" };
 
 interface ProductCardProps {
   item: Product;
   onPressOrder?: () => void;
 }
 
-export function ProductCard({ item }: ProductCardProps) {
+export const ProductCard = memo(function ProductCard({ item }: ProductCardProps) {
   const [isFavorite, setIsFavorite] = useState(false);
 
-  const handlePress = () => {
+  const handlePress = useCallback(() => {
     router.push({
       pathname: "/details" as any,
       params: {
@@ -26,24 +35,9 @@ export function ProductCard({ item }: ProductCardProps) {
         sizeMl: item.sizeMl ? item.sizeMl.toString() : "",
       },
     });
-  };
+  }, [item.id, item.name, item.price, item.variant, item.inStock, item.stock, item.sizeMl]);
 
-  const getVariantStyle = (variant: string) => {
-    switch (variant.toLowerCase()) {
-      case "manis":
-        return { bg: "#FFF1EB", text: "#C2410C" };
-      case "asin":
-        return { bg: "#ECFDF5", text: "#059669" };
-      case "inggris":
-        return { bg: "#FEF3C7", text: "#B45309" };
-      case "pedas":
-        return { bg: "#FFE4E6", text: "#E11D48" };
-      default:
-        return { bg: "#F3EFE6", text: "#6A625B" };
-    }
-  };
-
-  const vStyle = getVariantStyle(item.variant);
+  const vStyle = VARIANT_STYLES[item.variant.toLowerCase()] ?? DEFAULT_VARIANT_STYLE;
 
   return (
     <View style={s.card}>
@@ -70,7 +64,9 @@ export function ProductCard({ item }: ProductCardProps) {
         <Image
           source={getProductImage(item.variant)}
           style={s.bottleImage}
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={150}
         />
         {item.sizeMl ? (
           <View style={s.sizeTag}>
@@ -114,7 +110,7 @@ export function ProductCard({ item }: ProductCardProps) {
       </View>
     </View>
   );
-}
+});
 
 const s = StyleSheet.create({
   card: {
