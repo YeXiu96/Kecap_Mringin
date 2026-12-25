@@ -28,11 +28,54 @@ import {
   OwnerDashboardSummary,
   subscribeNotes,
 } from "@/services/noteService";
-import { fetchSettlements, subscribeSettlements } from "@/services/settlementService";
+import { fetchSettlements, fetchUnsettledPayments, subscribeSettlements } from "@/services/settlementService";
 import { getSyncStatus, subscribeSyncStatus, syncAll, SyncStatusSnapshot } from "@/services/syncService";
-import { Product, Profile, SalesInventory, Settlement, Store } from "@/types/domain";
+import { NotePayment, Product, Profile, SalesInventory, Settlement, Store } from "@/types/domain";
 
 const C = WireframeTheme.colors;
+const DAY_LABELS_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"] as const;
+
+function toLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function buildLast7DaysChart(
+  serverDaily: { date: string; bottles: number }[] | undefined,
+  notes: NoteWithItems[]
+): { date: string; label: string; bottles: number }[] {
+  const today = new Date();
+  const serverMap = new Map<string, number>();
+  if (serverDaily && serverDaily.length > 0) {
+    for (const row of serverDaily) {
+      serverMap.set(row.date, Number(row.bottles) || 0);
+    }
+  } else {
+    for (const entry of notes) {
+      if (entry.note.lifecycleStatus === "CANCELLED") continue;
+      const paid = entry.items.reduce((acc, it) => acc + it.qtyPaid, 0);
+      if (paid <= 0) continue;
+      const dt = new Date(entry.note.createdAt);
+      if (Number.isNaN(dt.getTime())) continue;
+      const key = toLocalDateKey(dt);
+      serverMap.set(key, (serverMap.get(key) ?? 0) + paid);
+    }
+  }
+
+  const result: { date: string; label: string; bottles: number }[] = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = toLocalDateKey(dt);
+    result.push({
+      date: key,
+      label: DAY_LABELS_ID[dt.getDay()],
+      bottles: serverMap.get(key) ?? 0,
+    });
+  }
+  return result;
+}
 
 export default function DashboardScreen() {
   const { profile, user } = useAuth();
@@ -45,6 +88,7 @@ export default function DashboardScreen() {
   const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [salesAccounts, setSalesAccounts] = useState<Profile[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
+  const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
   const [serverSummary, setServerSummary] = useState<OwnerDashboardSummary | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>({
@@ -73,12 +117,14 @@ export default function DashboardScreen() {
       setStores(stList);
       setSyncStatus(sync);
       if (isOwner) {
-        const [accounts, summary] = await Promise.all([
+        const [accounts, summary, unsettled] = await Promise.all([
           fetchActiveSalesAccounts(),
           fetchOwnerDashboardSummary(),
+          fetchUnsettledPayments().catch(() => [] as NotePayment[]),
         ]);
         setSalesAccounts(accounts);
         setServerSummary(summary);
+        setUnsettledPayments(unsettled);
       }
     } catch (err: any) {
       console.warn("Gagal memuat dashboard:", err);
@@ -124,14 +170,12 @@ export default function DashboardScreen() {
         (sum, n) => sum + n.items.reduce((acc, it) => acc + calculateRemainingConsignment(it), 0),
         0
       );
-    const totalConsignmentValue = notes
-      .filter((n) => n.note.noteType === "CONSIGNMENT" && n.note.lifecycleStatus === "ACTIVE")
-      .reduce(
-        (sum, n) =>
-          sum +
-          n.items.reduce((acc, it) => acc + calculateRemainingConsignment(it) * it.storePriceSnapshot, 0),
-        0
-      );
+
+    const fallbackUnsettledCash = unsettledPayments.reduce((sum, p) => sum + p.factoryAmount, 0);
+    const fallbackUnsettledSalesCount = new Set(unsettledPayments.map((p) => p.receivedBy)).size;
+    const dailySales7d = buildLast7DaysChart(serverSummary?.dailySales7d, notes);
+    const total7dBottles = dailySales7d.reduce((sum, d) => sum + d.bottles, 0);
+    const max7dBottles = dailySales7d.reduce((max, d) => Math.max(max, d.bottles), 0);
 
     if (serverSummary) {
       const totalBottlesSold = (serverSummary.salesPerformance ?? []).reduce(
@@ -142,7 +186,17 @@ export default function DashboardScreen() {
         totalWarehouse: Number(serverSummary.totalWarehouse) || 0,
         totalSalesCarried,
         totalConsignmentBottles,
-        totalConsignmentValue,
+        unsettledCash:
+          serverSummary.unsettledCash != null
+            ? Number(serverSummary.unsettledCash)
+            : fallbackUnsettledCash,
+        unsettledSalesCount:
+          serverSummary.unsettledSalesCount != null
+            ? Number(serverSummary.unsettledSalesCount)
+            : fallbackUnsettledSalesCount,
+        dailySales7d,
+        total7dBottles,
+        max7dBottles,
         totalBottlesSold,
         activeBillingCount: Number(serverSummary.activeBillingCount) || 0,
         totalPendingSettlements: Number(serverSummary.totalPendingSettlements) || 0,
@@ -190,7 +244,11 @@ export default function DashboardScreen() {
       totalWarehouse,
       totalSalesCarried,
       totalConsignmentBottles,
-      totalConsignmentValue,
+      unsettledCash: fallbackUnsettledCash,
+      unsettledSalesCount: fallbackUnsettledSalesCount,
+      dailySales7d,
+      total7dBottles,
+      max7dBottles,
       totalBottlesSold,
       activeBillingCount: activeBillingNotes.length,
       totalPendingSettlements,
@@ -198,7 +256,7 @@ export default function DashboardScreen() {
       totalSalesValue,
       salesPerformance,
     };
-  }, [inventory, notes, products, salesAccounts, serverSummary, settlements]);
+  }, [inventory, notes, products, salesAccounts, serverSummary, settlements, unsettledPayments]);
 
   const salesStats = useMemo(() => {
     const goodStock = inventory.reduce((sum, i) => sum + i.goodQty, 0);
@@ -291,17 +349,19 @@ export default function DashboardScreen() {
 
                 <Text style={s.sectionTitle}>Perlu Tindakan</Text>
 
-                <Pressable onPress={() => router.push("/owner/handover")} style={s.actionRowCard}>
+                <Pressable onPress={() => router.push("/settlements")} style={s.actionRowCard}>
                   <View style={[s.circleIcon, { backgroundColor: C.errorBg }]}>
                     <AppIcon name="warning" size={19} color={C.error} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={s.actionLabel}>Titipan Belum Laku</Text>
+                    <Text style={s.actionLabel}>Uang Belum Disetor</Text>
                     <Text style={[s.actionBigVal, { color: C.error }]}>
-                      {formatRupiah(ownerStats.totalConsignmentValue)}
+                      {formatRupiah(ownerStats.unsettledCash)}
                     </Text>
                     <Text style={s.actionSub}>
-                      {ownerStats.activeBillingCount} nota aktif • {ownerStats.activeSalesCount} sales aktif
+                      {ownerStats.unsettledSalesCount > 0
+                        ? `Dari ${ownerStats.unsettledSalesCount} sales aktif`
+                        : "Semua uang sudah disetor"}
                     </Text>
                   </View>
                   <AppIcon name="chevron-right" size={20} color={C.muted} />
@@ -345,6 +405,51 @@ export default function DashboardScreen() {
                     </View>
                   </View>
                 </Pressable>
+
+                {/* Grafik Batang: Botol Terjual 7 Hari Terakhir sesuai wireframes/owner/ringkasan_owner */}
+                <View style={s.chartCard}>
+                  <View style={s.cardHeaderRow}>
+                    <View style={[s.circleIcon, { backgroundColor: C.primaryContainer }]}>
+                      <AppIcon name="bar-chart" size={19} color={C.primary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.cardTitle}>Botol Terjual 7 Hari Terakhir</Text>
+                      <Text style={s.actionSub}>
+                        Total {ownerStats.total7dBottles} botol minggu ini
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={s.chartBarsRow}>
+                    {ownerStats.dailySales7d.map((day) => {
+                      const isPeak = ownerStats.max7dBottles > 0 && day.bottles === ownerStats.max7dBottles;
+                      const ratio =
+                        ownerStats.max7dBottles > 0 ? day.bottles / ownerStats.max7dBottles : 0;
+                      const barHeight = day.bottles > 0 ? Math.max(14, Math.round(ratio * 84)) : 6;
+                      const barColor =
+                        day.bottles === 0
+                          ? C.primaryContainer
+                          : isPeak
+                            ? C.primary
+                            : `rgba(61, 79, 181, ${(0.32 + ratio * 0.4).toFixed(2)})`;
+
+                      return (
+                        <View key={day.date} style={s.chartCol}>
+                          <Text style={[s.chartVal, isPeak && s.chartValPeak]}>{day.bottles}</Text>
+                          <View style={s.chartTrack}>
+                            <View
+                              style={[
+                                s.chartBar,
+                                { height: barHeight, backgroundColor: barColor },
+                              ]}
+                            />
+                          </View>
+                          <Text style={[s.chartDay, isPeak && s.chartDayPeak]}>{day.label}</Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
 
                 <View style={s.rowBetween}>
                   <Text style={s.sectionTitle}>Penjualan per Sales</Text>
@@ -738,6 +843,56 @@ const s = StyleSheet.create({
     fontFamily: FontFamily.headingExtraBold,
     color: C.onSurface,
     fontVariant: ["tabular-nums"],
+  },
+  chartCard: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 14,
+  },
+  chartBarsRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    paddingTop: 6,
+    gap: 4,
+  },
+  chartCol: {
+    flex: 1,
+    alignItems: "center",
+    gap: 6,
+  },
+  chartTrack: {
+    height: 88,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "flex-end",
+  },
+  chartBar: {
+    width: 24,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  chartVal: {
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+    fontVariant: ["tabular-nums"],
+  },
+  chartValPeak: {
+    fontFamily: FontFamily.bodySemiBold,
+    color: C.primary,
+  },
+  chartDay: {
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+  },
+  chartDayPeak: {
+    fontFamily: FontFamily.bodySemiBold,
+    color: C.primary,
   },
   twoColGrid: {
     flexDirection: "row",

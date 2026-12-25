@@ -11,7 +11,7 @@ import {
 import { Image } from "expo-image";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
-import { BlueHeader, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
+import { BlueHeader, FormSheetModal, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatRupiah, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { fetchProducts, fetchSalesInventory, fetchStores } from "@/services/inventoryService";
@@ -38,6 +38,7 @@ export default function CreateDistributionNoteScreen() {
   const [products, setProducts] = useState<Product[]>([]);
   const [inventory, setInventory] = useState<SalesInventory[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState<string>(params.storeId ?? "");
+  const [storePickerOpen, setStorePickerOpen] = useState(false);
   const [noteType, setNoteType] = useState<NoteType>("CONSIGNMENT");
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -69,6 +70,10 @@ export default function CreateDistributionNoteScreen() {
   );
 
   const stockMap = useMemo(() => new Map(inventory.map((i) => [i.productId, i.goodQty])), [inventory]);
+  const selectedStore = useMemo(
+    () => stores.find((st) => st.id === selectedStoreId) ?? null,
+    [selectedStoreId, stores]
+  );
 
   const selectedItems = useMemo(() => {
     return products
@@ -166,20 +171,16 @@ export default function CreateDistributionNoteScreen() {
                 <Text style={s.linkText}>+ Kelola Toko</Text>
               </Pressable>
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipsRow}>
-              {stores.map((st) => {
-                const active = st.id === selectedStoreId;
-                return (
-                  <Pressable
-                    key={st.id}
-                    onPress={() => setSelectedStoreId(st.id)}
-                    style={[s.storeChip, active && s.storeChipActive]}
-                  >
-                    <Text style={[s.storeChipText, active && s.storeChipTextActive]}>{st.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            <Pressable onPress={() => setStorePickerOpen(true)} style={s.dropdownPill}>
+              <Text style={[s.dropdownText, !selectedStore && { color: C.muted }]} numberOfLines={1}>
+                {selectedStore
+                  ? selectedStore.address
+                    ? `${selectedStore.name} — ${selectedStore.address}`
+                    : selectedStore.name
+                  : "Pilih toko tujuan..."}
+              </Text>
+              <AppIcon name="chevron-down" size={22} color={C.muted} />
+            </Pressable>
           </View>
 
           {/* 2. Cara Bayar segmented pill */}
@@ -306,6 +307,50 @@ export default function CreateDistributionNoteScreen() {
           </Pressable>
         </ScrollView>
       </SheetBody>
+
+      <FormSheetModal visible={storePickerOpen} onClose={() => setStorePickerOpen(false)}>
+        <View style={s.pickerSheet}>
+          <View style={s.rowBetween}>
+            <Text style={s.pickerTitle}>Pilih Toko Tujuan</Text>
+            <Pressable
+              onPress={() => {
+                setStorePickerOpen(false);
+                router.push("/sales/stores");
+              }}
+            >
+              <Text style={s.linkText}>+ Kelola Toko</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ gap: 8 }}>
+            {stores.length === 0 ? (
+              <Text style={s.meta}>Belum ada toko terdaftar. Tambah toko terlebih dahulu.</Text>
+            ) : (
+              stores.map((st) => {
+                const active = st.id === selectedStoreId;
+                return (
+                  <Pressable
+                    key={st.id}
+                    onPress={() => {
+                      setSelectedStoreId(st.id);
+                      setStorePickerOpen(false);
+                    }}
+                    style={[s.pickerOption, active && s.pickerOptionActive]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[s.pickerOptionName, active && { color: C.primary }]}>{st.name}</Text>
+                      {st.address ? <Text style={s.meta}>{st.address}</Text> : null}
+                    </View>
+                    {active ? <AppIcon name="check" size={20} color={C.primary} /> : null}
+                  </Pressable>
+                );
+              })
+            )}
+          </ScrollView>
+          <Pressable onPress={() => setStorePickerOpen(false)} style={s.pickerCloseBtn}>
+            <Text style={s.pickerCloseText}>Tutup</Text>
+          </Pressable>
+        </View>
+      </FormSheetModal>
     </ScreenFrame>
   );
 }
@@ -353,28 +398,63 @@ const s = StyleSheet.create({
     fontFamily: FontFamily.headingBold,
     color: C.primary,
   },
-  chipsRow: {
-    gap: 8,
-  },
-  storeChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+  dropdownPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: C.surface,
     borderRadius: 9999,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    gap: 10,
+  },
+  dropdownText: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: FontFamily.bodyMedium,
+    color: C.onSurface,
+  },
+  pickerSheet: {
+    width: "100%",
+    maxWidth: 480,
+    backgroundColor: C.card,
+    padding: 20,
+    gap: 12,
+  },
+  pickerTitle: {
+    fontSize: 17,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  pickerOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
     backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.outline,
   },
-  storeChipActive: {
-    backgroundColor: C.primary,
+  pickerOptionActive: {
+    backgroundColor: C.primaryContainer,
     borderColor: C.primary,
   },
-  storeChipText: {
-    fontSize: 13,
-    fontFamily: FontFamily.headingSemiBold,
+  pickerOptionName: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingBold,
     color: C.onSurface,
   },
-  storeChipTextActive: {
-    color: C.onPrimary,
+  pickerCloseBtn: {
+    paddingVertical: 12,
+    borderRadius: 9999,
+    backgroundColor: C.surface,
+    alignItems: "center",
+  },
+  pickerCloseText: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.muted,
   },
   segmentedBar: {
     flexDirection: "row",

@@ -10,6 +10,7 @@ type MaterialIconName = React.ComponentProps<typeof MaterialIcons>["name"];
  */
 const ICON_MAP = {
   dashboard: "dashboard",
+  "bar-chart": "bar-chart",
   inventory: "inventory-2",
   wallet: "account-balance-wallet",
   receipt: "receipt-long",
@@ -20,6 +21,7 @@ const ICON_MAP = {
   plus: "add",
   back: "arrow-back",
   "chevron-right": "chevron-right",
+  "chevron-down": "keyboard-arrow-down",
   truck: "local-shipping",
   camera: "photo-camera",
   photo: "photo-library",

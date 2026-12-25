@@ -261,9 +261,10 @@ const s = StyleSheet.create({
   },
   headerTitle: {
     color: C.onPrimary,
-    fontSize: 20,
-    fontFamily: FontFamily.headingExtraBold,
-    letterSpacing: -0.2,
+    fontSize: 22,
+    lineHeight: 28,
+    fontFamily: FontFamily.headingSemiBold,
+    letterSpacing: -0.15,
   },
   headerSubtitle: {
     color: "rgba(255,255,255,0.82)",

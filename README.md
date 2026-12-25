@@ -42,11 +42,16 @@ Buka **Supabase Dashboard → SQL Editor**, lalu jalankan seluruh isi [`supabase
 - Seluruh fungsi RPC atomik untuk stok, nota, pembayaran, retur, setoran, handover, dan ringkasan dashboard Owner.
 - Bucket Storage privat `mringin-media` untuk foto nota fisik, bukti pembayaran, dan barang retur.
 
-### 4. Buat akun Owner pertama
+### 4. Akun Owner & Uji Coba
 
-Demi keamanan, setiap pendaftaran lewat aplikasi otomatis masuk sebagai `role = 'sales'` dan `is_active = false`.
+Untuk lingkungan uji coba yang sudah terpasang, akun **Owner** yang digunakan adalah:
 
-1. Jalankan aplikasi (`npx expo start`) dan daftar akun pertama lewat tab **Daftar Sales**.
+- **Email Owner:** `owner@mringin.id`
+- **Password:** `123456789`
+
+Jika memasang di project Supabase baru, setiap pendaftaran lewat aplikasi otomatis masuk sebagai `role = 'sales'` dan `is_active = false`:
+
+1. Jalankan aplikasi (`npx expo start`) dan daftar akun pertama lewat tab **Daftar Sales** (misalnya `owner@mringin.id`).
 2. Jalankan query berikut satu kali di **Supabase SQL Editor**:
 
 ```sql

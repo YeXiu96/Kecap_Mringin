@@ -85,17 +85,19 @@ export async function fetchSettlements(salesId?: string): Promise<Settlement[]> 
   return publishSettlements();
 }
 
-export async function fetchUnsettledPayments(salesId: string): Promise<NotePayment[]> {
+export async function fetchUnsettledPayments(salesId?: string): Promise<NotePayment[]> {
+  const cacheOwner = salesId ?? "all";
   try {
     unsettledBase = await loadSnapshot(() =>
       readRemote(async () => {
-        const { data, error } = await supabase
+        let query = supabase
           .from("note_payments")
           .select("*")
-          .eq("received_by", salesId)
           .is("settlement_id", null)
           .order("paid_at", { ascending: false });
 
+        if (salesId) query = query.eq("received_by", salesId);
+        const { data, error } = await query;
         if (error) throw new Error(error.message);
         return (data ?? []).map((p) => ({
           id: p.id,
@@ -113,9 +115,9 @@ export async function fetchUnsettledPayments(salesId: string): Promise<NotePayme
         }));
       })
     );
-    void writeCache(salesId, "unsettled_payments", unsettledBase).catch(() => {});
+    void writeCache(cacheOwner, "unsettled_payments", unsettledBase).catch(() => {});
   } catch (err) {
-    const cached = await readCache<Snapshot<NotePayment[]>>(salesId, "unsettled_payments").catch(() => null);
+    const cached = await readCache<Snapshot<NotePayment[]>>(cacheOwner, "unsettled_payments").catch(() => null);
     if (!cached) throw err;
     unsettledBase = cached;
   }

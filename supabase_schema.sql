@@ -1417,6 +1417,9 @@ declare
   v_active_sales bigint;
   v_total_sales_accounts bigint;
   v_total_sales_value bigint;
+  v_unsettled_cash bigint;
+  v_unsettled_sales bigint;
+  v_daily_sales_7d jsonb;
   v_sales_performance jsonb;
 begin
   if not public.is_owner() then
@@ -1448,6 +1451,37 @@ begin
   from public.note_items ni
   join public.notes n on n.id = ni.note_id
   where n.lifecycle_status <> 'CANCELLED';
+
+  select coalesce(sum(np.factory_amount), 0), count(distinct np.received_by)
+  into v_unsettled_cash, v_unsettled_sales
+  from public.note_payments np
+  join public.notes n on n.id = np.note_id
+  where np.settlement_id is null
+    and n.lifecycle_status <> 'CANCELLED';
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'date', to_char(d.day, 'YYYY-MM-DD'),
+        'bottles', coalesce(day_sales.bottles, 0)
+      )
+      order by d.day asc
+    ),
+    '[]'::jsonb
+  )
+  into v_daily_sales_7d
+  from generate_series(
+    (now() at time zone 'Asia/Jakarta')::date - interval '6 days',
+    (now() at time zone 'Asia/Jakarta')::date,
+    interval '1 day'
+  ) as d(day)
+  left join lateral (
+    select coalesce(sum(np.qty_paid), 0) as bottles
+    from public.note_payments np
+    join public.notes n on n.id = np.note_id
+    where n.lifecycle_status <> 'CANCELLED'
+      and (np.paid_at at time zone 'Asia/Jakarta')::date = d.day::date
+  ) day_sales on true;
 
   select coalesce(
     jsonb_agg(
@@ -1483,6 +1517,9 @@ begin
     'activeSalesCount', v_active_sales,
     'totalSalesAccountsCount', v_total_sales_accounts,
     'totalSalesValue', v_total_sales_value,
+    'unsettledCash', v_unsettled_cash,
+    'unsettledSalesCount', v_unsettled_sales,
+    'dailySales7d', v_daily_sales_7d,
     'salesPerformance', v_sales_performance
   );
 end;

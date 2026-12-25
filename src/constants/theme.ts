@@ -28,11 +28,56 @@ export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 export const FontFamily = {
   headingSemiBold: "Poppins_600SemiBold",
   headingBold: "Poppins_700Bold",
-  headingExtraBold: "Poppins_800ExtraBold",
+  headingExtraBold: "Poppins_700Bold",
   bodyRegular: "Poppins_400Regular",
   bodyMedium: "Poppins_500Medium",
   bodySemiBold: "Poppins_600SemiBold",
   bodyBold: "Poppins_700Bold",
+} as const;
+
+export const Typography = {
+  displayMd: {
+    fontFamily: FontFamily.headingBold,
+    fontSize: 28,
+    lineHeight: 34,
+    letterSpacing: -0.25,
+  },
+  headlineLg: {
+    fontFamily: FontFamily.headingSemiBold,
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.15,
+  },
+  titleMd: {
+    fontFamily: FontFamily.headingSemiBold,
+    fontSize: 18,
+    lineHeight: 24,
+  },
+  bodyLg: {
+    fontFamily: FontFamily.bodyRegular,
+    fontSize: 16,
+    lineHeight: 24,
+  },
+  bodyMd: {
+    fontFamily: FontFamily.bodyRegular,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  labelLg: {
+    fontFamily: FontFamily.bodySemiBold,
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  labelMd: {
+    fontFamily: FontFamily.bodySemiBold,
+    fontSize: 14,
+    lineHeight: 18,
+  },
+  labelSm: {
+    fontFamily: FontFamily.bodySemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+  },
 } as const;
 
 export const Fonts = {
@@ -67,7 +112,7 @@ export const WireframeTheme = {
     card: "#FFFFFF",
     onSurface: "#1F1F1F",
     muted: "#5F6377",
-    outline: "#E6E9F4",
+    outline: "#E2E5F1",
     divider: "#EEF0F7",
     error: "#C62828",
     errorBg: "#FDECEC",

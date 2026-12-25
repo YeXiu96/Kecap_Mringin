@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
-import { BlueHeader, SalesBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
+import { BlueHeader, FormSheetModal, SalesBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { canCancelStockMovement } from "@/services/domainRules";
@@ -46,6 +46,7 @@ export default function SalesPickupScreen() {
   const [inventory, setInventory] = useState<SalesInventory[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<string>("");
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [qty, setQty] = useState<number>(1);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -301,25 +302,12 @@ export default function SalesPickupScreen() {
                     </View>
                     <Text style={s.title}>Pilih Produk</Text>
                   </View>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipsRow}>
-                    {products.map((prod) => {
-                      const active = prod.id === selectedProduct.id;
-                      return (
-                        <Pressable
-                          key={prod.id}
-                          onPress={() => {
-                            setSelectedProductId(prod.id);
-                            setQty(1);
-                          }}
-                          style={[s.prodChip, active && s.prodChipActive]}
-                        >
-                          <Text style={[s.prodChipText, active && s.prodChipTextActive]}>
-                            {prod.name} {prod.sizeMl} ml
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                  <Pressable onPress={() => setProductPickerOpen(true)} style={s.dropdownPill}>
+                    <Text style={s.dropdownText} numberOfLines={1}>
+                      {selectedProduct.name} {selectedProduct.sizeMl} ml
+                    </Text>
+                    <AppIcon name="chevron-down" size={22} color={C.muted} />
+                  </Pressable>
                 </View>
 
                 {/* 2. Kartu Stepper Besar */}
@@ -404,6 +392,42 @@ export default function SalesPickupScreen() {
           </ScrollView>
         )}
       </SheetBody>
+      <FormSheetModal visible={productPickerOpen} onClose={() => setProductPickerOpen(false)}>
+        <View style={s.pickerSheet}>
+          <Text style={s.pickerTitle}>Pilih Produk</Text>
+          <ScrollView style={{ maxHeight: 360 }} contentContainerStyle={{ gap: 8 }}>
+            {products.map((prod) => {
+              const active = prod.id === selectedProduct?.id;
+              const carried = salesQtyMap.get(prod.id) ?? 0;
+              return (
+                <Pressable
+                  key={prod.id}
+                  onPress={() => {
+                    setSelectedProductId(prod.id);
+                    setQty(1);
+                    setProductPickerOpen(false);
+                  }}
+                  style={[s.pickerOption, active && s.pickerOptionActive]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.pickerOptionName, active && { color: C.primary }]}>
+                      {prod.name} {prod.sizeMl} ml
+                    </Text>
+                    <Text style={s.sub}>
+                      Gudang: {prod.warehouseStock} btl • Bawaan Anda: {carried} btl
+                    </Text>
+                  </View>
+                  {active ? <AppIcon name="check" size={20} color={C.primary} /> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <Pressable onPress={() => setProductPickerOpen(false)} style={s.pickerCloseBtn}>
+            <Text style={s.pickerCloseText}>Tutup</Text>
+          </Pressable>
+        </View>
+      </FormSheetModal>
+
       <SalesBottomNav active="beranda" />
     </ScreenFrame>
   );
@@ -500,29 +524,63 @@ const s = StyleSheet.create({
     color: C.muted,
     marginTop: 2,
   },
-  chipsRow: {
-    gap: 8,
-  },
-  prodChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+  dropdownPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: C.surface,
     borderRadius: 9999,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    gap: 10,
+  },
+  dropdownText: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: FontFamily.bodyMedium,
+    color: C.onSurface,
+  },
+  pickerSheet: {
+    width: "100%",
+    maxWidth: 480,
+    backgroundColor: C.card,
+    padding: 20,
+    gap: 12,
+  },
+  pickerTitle: {
+    fontSize: 17,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  pickerOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
     backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.outline,
   },
-  prodChipActive: {
+  pickerOptionActive: {
     backgroundColor: C.primaryContainer,
     borderColor: C.primary,
   },
-  prodChipText: {
-    fontSize: 13,
-    fontFamily: FontFamily.headingSemiBold,
+  pickerOptionName: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingBold,
     color: C.onSurface,
   },
-  prodChipTextActive: {
-    color: C.primary,
+  pickerCloseBtn: {
+    paddingVertical: 12,
+    borderRadius: 9999,
+    backgroundColor: C.surface,
+    alignItems: "center",
+  },
+  pickerCloseText: {
+    fontSize: 13,
     fontFamily: FontFamily.headingBold,
+    color: C.muted,
   },
   bigStepper: {
     flexDirection: "row",

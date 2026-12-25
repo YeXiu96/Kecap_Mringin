@@ -66,6 +66,12 @@ export interface OwnerDashboardSummary {
   activeSalesCount: number;
   totalSalesAccountsCount: number;
   totalSalesValue: number;
+  unsettledCash?: number;
+  unsettledSalesCount?: number;
+  dailySales7d?: {
+    date: string;
+    bottles: number;
+  }[];
   salesPerformance: {
     id: string;
     fullName: string;
