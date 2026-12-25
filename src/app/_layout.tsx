@@ -1,11 +1,22 @@
 import React, { Component, ErrorInfo, ReactNode, useEffect } from "react";
 import { DarkTheme, DefaultTheme, ThemeProvider, Stack, useRouter, useSegments } from "expo-router";
+import { useFonts } from "expo-font";
+import {
+  Poppins_400Regular,
+  Poppins_500Medium,
+  Poppins_600SemiBold,
+  Poppins_700Bold,
+  Poppins_800ExtraBold,
+} from "@expo-google-fonts/poppins";
 import * as SplashScreen from "expo-splash-screen";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
 
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
+import { FontFamily, WireframeTheme } from "@/constants/theme";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { useAppSync } from "@/hooks/use-app-sync";
+
+const C = WireframeTheme.colors;
 
 SplashScreen.preventAutoHideAsync();
 
@@ -49,24 +60,39 @@ function RootLayoutNav() {
   const { session, profile, isLoading, refreshProfile, signOut } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const [fontsLoaded, fontError] = useFonts({
+    Poppins_400Regular,
+    Poppins_500Medium,
+    Poppins_600SemiBold,
+    Poppins_700Bold,
+    Poppins_800ExtraBold,
+  });
+
   useAppSync(session?.user.id);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || (!fontsLoaded && !fontError)) return;
 
-    const inAuthGroup = segments[0] === "(auth)";
+    const firstSegment = segments[0];
+    const inAuthGroup = firstSegment === "(auth)";
 
     if (!session && !inAuthGroup) {
-      router.replace("/(auth)/login" as any);
+      router.replace("/(auth)/login");
     } else if (session && profile?.isActive && inAuthGroup) {
-      router.replace("/" as any);
+      router.replace("/");
+    } else if (session && profile?.isActive) {
+      if (profile.role === "sales" && firstSegment === "owner") {
+        router.replace("/");
+      } else if (profile.role === "owner" && firstSegment === "sales") {
+        router.replace("/");
+      }
     }
-  }, [session, profile?.isActive, isLoading, segments, router]);
+  }, [session, profile?.isActive, profile?.role, isLoading, fontsLoaded, fontError, segments, router]);
 
-  if (isLoading) {
+  if (isLoading || (!fontsLoaded && !fontError)) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3D1700" />
+        <ActivityIndicator size="large" color={C.primary} />
         <Text style={styles.loadingText}>Memeriksa status autentikasi...</Text>
       </View>
     );
@@ -95,11 +121,11 @@ function RootLayoutNav() {
       <Stack
         screenOptions={{
           headerStyle: {
-            backgroundColor: "#3D1700",
+            backgroundColor: C.card,
           },
-          headerTintColor: "#ffffff",
+          headerTintColor: C.onSurface,
           headerTitleStyle: {
-            fontWeight: "800",
+            fontFamily: FontFamily.headingExtraBold,
             fontSize: 17,
           },
           headerTitleAlign: "center",
@@ -107,8 +133,12 @@ function RootLayoutNav() {
       >
         <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
         <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="settings" options={{ headerShown: false }} />
         <Stack.Screen name="owner/products" options={{ headerShown: false }} />
+        <Stack.Screen name="owner/accounts" options={{ headerShown: false }} />
         <Stack.Screen name="owner/handover" options={{ headerShown: false }} />
+        <Stack.Screen name="sales/pickup" options={{ headerShown: false }} />
+        <Stack.Screen name="sales/stores" options={{ headerShown: false }} />
         <Stack.Screen name="notes/create" options={{ headerShown: false }} />
         <Stack.Screen name="notes/index" options={{ headerShown: false }} />
         <Stack.Screen name="notes/[id]" options={{ headerShown: false }} />
@@ -131,7 +161,7 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
-    backgroundColor: "#F8F6F1",
+    backgroundColor: C.surface,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24,
@@ -139,31 +169,32 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 14,
-    color: "#3D1700",
-    fontWeight: "700",
+    color: C.onSurface,
+    fontFamily: FontFamily.bodySemiBold,
   },
   errorTitle: {
     fontSize: 18,
-    fontWeight: "800",
-    color: "#3D1700",
+    color: C.onSurface,
+    fontFamily: FontFamily.headingExtraBold,
     textAlign: "center",
   },
   errorSubtitle: {
     fontSize: 14,
-    color: "#5C4B40",
+    color: C.muted,
+    fontFamily: FontFamily.bodyRegular,
     textAlign: "center",
     lineHeight: 20,
   },
   primaryBtn: {
     marginTop: 8,
-    backgroundColor: "#3D1700",
+    backgroundColor: C.primary,
     paddingHorizontal: 20,
     paddingVertical: 12,
-    borderRadius: 10,
+    borderRadius: WireframeTheme.radius.lg,
   },
   primaryBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
+    color: C.onPrimary,
+    fontFamily: FontFamily.headingBold,
     fontSize: 14,
   },
   secondaryBtn: {
@@ -171,8 +202,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   secondaryBtnText: {
-    color: "#8B3A1A",
-    fontWeight: "700",
+    color: C.error,
+    fontFamily: FontFamily.headingBold,
     fontSize: 14,
   },
 });

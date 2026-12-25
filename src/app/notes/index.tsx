@@ -1,140 +1,506 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
-import { router, useFocusEffect } from "expo-router";
-import { AppTheme } from "@/constants/appTheme";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { AppIcon } from "@/components/app-icon";
+import {
+  BlueHeader,
+  OwnerBottomNav,
+  SalesBottomNav,
+  ScreenFrame,
+  SheetBody,
+} from "@/components/wireframe-shell";
+import { FontFamily, formatRupiah, formatShortDate, WireframeTheme } from "@/constants/theme";
+import { useAuth } from "@/context/AuthContext";
 import { calculateRemainingConsignment } from "@/services/domainRules";
 import { fetchStores } from "@/services/inventoryService";
 import { fetchNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
 import { Store } from "@/types/domain";
 
+const C = WireframeTheme.colors;
+
+type NoteFilter = "ALL" | "RED" | "WHITE_PARTIAL" | "COMPLETED" | "CANCELLED";
+
 export default function NotesListScreen() {
+  const { profile } = useAuth();
+  const isOwner = profile?.role === "owner";
+  const params = useLocalSearchParams<{ filter?: string }>();
+
   const [notes, setNotes] = useState<NoteWithItems[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
-  const [filter, setFilter] = useState<"ALL" | "RED" | "WHITE">("ALL");
-  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<NoteFilter>(
+    params.filter === "RED"
+      ? "RED"
+      : params.filter === "WHITE"
+        ? "WHITE_PARTIAL"
+        : "ALL"
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+
+  const PAGE_SIZE = 50;
 
   const loadData = useCallback(async () => {
     try {
-      const [n, st] = await Promise.all([fetchNotes(), fetchStores()]);
-      setNotes(n);
-      setStores(st);
-    } finally {
-      setLoading(false);
+      const [nts, stList] = await Promise.all([fetchNotes({ limit: PAGE_SIZE }), fetchStores()]);
+      setNotes(nts);
+      setHasMore(nts.length >= PAGE_SIZE);
+      setStores(stList);
+    } catch (err: any) {
+      console.warn("Gagal memuat daftar nota:", err?.message);
     }
   }, []);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || notes.length === 0) return;
+    setLoadingMore(true);
+    try {
+      const lastCreatedAt = notes[notes.length - 1].note.createdAt;
+      const older = await fetchNotes({ beforeCreatedAt: lastCreatedAt, limit: PAGE_SIZE });
+      if (older.length > 0) {
+        setNotes((prev) => {
+          const existingIds = new Set(prev.map((n) => n.note.id));
+          return [...prev, ...older.filter((n) => !existingIds.has(n.note.id))];
+        });
+      }
+      setHasMore(older.length >= PAGE_SIZE);
+    } catch (err: any) {
+      console.warn("Gagal memuat nota lama:", err?.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [hasMore, loadingMore, notes]);
 
   useFocusEffect(
     useCallback(() => {
       void loadData();
-      return subscribeNotes((updated) => setNotes([...updated]));
+      return subscribeNotes((n) => setNotes([...n]));
     }, [loadData])
   );
 
-  const storeMap = useMemo(() => new Map(stores.map((s) => [s.id, s.name])), [stores]);
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await loadData();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
-  const filtered = useMemo(() => {
-    if (filter === "ALL") return notes;
-    return notes.filter((n) => n.note.colorStatus === filter);
-  }, [notes, filter]);
+  const storeMap = useMemo(() => new Map(stores.map((st) => [st.id, st.name])), [stores]);
 
-  if (loading) {
-    return (
-      <View style={s.center}>
-        <ActivityIndicator size="large" color={AppTheme.colors.primary} />
-      </View>
+  const activeSummary = useMemo(() => {
+    const active = notes.filter(
+      (n) => n.note.noteType === "CONSIGNMENT" && n.note.lifecycleStatus === "ACTIVE"
     );
-  }
+    let bottles = 0;
+    let value = 0;
+    for (const n of active) {
+      for (const it of n.items) {
+        const rem = calculateRemainingConsignment(it);
+        bottles += rem;
+        value += rem * it.storePriceSnapshot;
+      }
+    }
+    return { count: active.length, bottles, value };
+  }, [notes]);
+
+  const filteredNotes = useMemo(() => {
+    return notes.filter((entry) => {
+      const rem = entry.items.reduce((sum, it) => sum + calculateRemainingConsignment(it), 0);
+      if (filter === "RED") {
+        return entry.note.lifecycleStatus === "ACTIVE" && entry.note.colorStatus === "RED";
+      }
+      if (filter === "WHITE_PARTIAL") {
+        return entry.note.lifecycleStatus === "ACTIVE" && entry.note.colorStatus === "WHITE" && rem > 0;
+      }
+      if (filter === "COMPLETED") {
+        return entry.note.lifecycleStatus === "COMPLETED";
+      }
+      if (filter === "CANCELLED") {
+        return entry.note.lifecycleStatus === "CANCELLED";
+      }
+      return true;
+    });
+  }, [filter, notes]);
 
   return (
-    <View style={s.container}>
-      <View style={s.header}>
-        <Pressable onPress={() => router.back()}>
-          <Text style={s.backText}>← Kembali</Text>
-        </Pressable>
-        <Text style={s.headerTitle}>Daftar Tagihan & Nota</Text>
-        <View style={{ width: 60 }} />
-      </View>
-
-      <View style={s.tabs}>
-        {(["ALL", "RED", "WHITE"] as const).map((tab) => (
-          <Pressable
-            key={tab}
-            style={[s.tab, filter === tab && s.tabActive]}
-            onPress={() => setFilter(tab)}
-          >
-            <Text style={[s.tabText, filter === tab && s.tabTextActive]}>
-              {tab === "ALL" ? "Semua" : tab === "RED" ? "Nota Merah (Titip)" : "Nota Putih (Lunas)"}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <FlatList
-        data={filtered}
-        keyExtractor={(entry) => entry.note.id}
-        contentContainerStyle={s.list}
-        ListEmptyComponent={<Text style={s.empty}>Belum ada nota tercatat.</Text>}
-        renderItem={({ item }) => {
-          const remaining = item.items.reduce(
-            (sum, it) => sum + calculateRemainingConsignment(it),
-            0
-          );
-          const isRed = item.note.colorStatus === "RED";
-          return (
-            <Pressable
-              style={s.card}
-              onPress={() => router.push(`/notes/${item.note.id}` as any)}
-            >
-              <View style={s.cardTop}>
-                <Text style={s.storeName}>{storeMap.get(item.note.storeId) || "Toko"}</Text>
-                <View style={[s.badge, isRed ? s.badgeRed : s.badgeWhite]}>
-                  <Text style={[s.badgeText, isRed ? s.badgeTextRed : s.badgeTextWhite]}>
-                    {isRed ? "MERAH" : "PUTIH"}
-                  </Text>
+    <ScreenFrame>
+      <BlueHeader
+        title="Daftar Nota"
+        subtitle={`${filteredNotes.length} nota tercatat`}
+        actions={
+          !isOwner
+            ? [{ icon: "plus", label: "Buat Nota", onPress: () => router.push("/notes/create") }]
+            : []
+        }
+      />
+      <SheetBody>
+        <FlatList
+          data={filteredNotes}
+          keyExtractor={(item) => item.note.id}
+          contentContainerStyle={s.listContent}
+          contentInsetAdjustmentBehavior="automatic"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.primary]} />}
+          ListHeaderComponent={
+            <View style={s.headerBlock}>
+              <View style={s.heroBlueCard}>
+                <View style={s.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.heroLabel}>Nilai Titipan Aktif</Text>
+                    <Text style={s.heroValue}>{formatRupiah(activeSummary.value)}</Text>
+                    <Text style={s.heroSub}>
+                      {activeSummary.count} nota aktif • {activeSummary.bottles} botol titip jual
+                    </Text>
+                  </View>
+                  <View style={s.heroBottleTile}>
+                    <AppIcon name="bottle" size={26} color={C.primary} />
+                  </View>
                 </View>
               </View>
-              <Text style={s.meta}>
-                {item.note.noteType === "UPFRONT" ? "Bayar di Awal" : "Titip Jual"} • Status: {item.note.lifecycleStatus}
-              </Text>
-              {remaining > 0 && (
-                <Text style={s.remaining}>Sisa titipan: {remaining} botol</Text>
-              )}
-            </Pressable>
-          );
-        }}
-      />
-    </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterScroll}>
+                {[
+                  { key: "ALL", label: "Semua" },
+                  { key: "RED", label: "Merah" },
+                  { key: "WHITE_PARTIAL", label: "Putih (Sisa > 0)" },
+                  { key: "COMPLETED", label: "Selesai" },
+                  { key: "CANCELLED", label: "Batal" },
+                ].map((tab) => (
+                  <Pressable
+                    key={tab.key}
+                    onPress={() => setFilter(tab.key as NoteFilter)}
+                    style={[s.filterChip, filter === tab.key && s.filterChipActive]}
+                  >
+                    <Text style={[s.filterText, filter === tab.key && s.filterTextActive]}>{tab.label}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          }
+          renderItem={({ item }) => {
+            const isCancelled = item.note.lifecycleStatus === "CANCELLED";
+            const isUpfront = item.note.noteType === "UPFRONT";
+            const totalInitial = item.items.reduce((sum, it) => sum + it.qtyInitial, 0);
+            const totalPaid = item.items.reduce((sum, it) => sum + it.qtyPaid, 0);
+            const totalRem = item.items.reduce((sum, it) => sum + calculateRemainingConsignment(it), 0);
+            const remValue = item.items.reduce(
+              (sum, it) => sum + calculateRemainingConsignment(it) * it.storePriceSnapshot,
+              0
+            );
+            const paidValue = item.items.reduce(
+              (sum, it) => sum + it.qtyPaid * it.storePriceSnapshot,
+              0
+            );
+
+            const isRed = !isCancelled && item.note.colorStatus === "RED";
+            const isWhitePartial = !isCancelled && !isUpfront && totalPaid > 0 && totalRem > 0;
+            const isConsignmentDone = !isCancelled && !isUpfront && totalRem === 0;
+
+            const valueCaption = isCancelled
+              ? "Dibatalkan"
+              : isRed
+                ? "Nilai titipan"
+                : isWhitePartial
+                  ? "Sisa titipan"
+                  : "Dibayar";
+
+            const valueAmount = isCancelled
+              ? formatRupiah(
+                  item.items.reduce((sum, it) => sum + it.qtyInitial * it.storePriceSnapshot, 0)
+                )
+              : isRed || isWhitePartial
+                ? formatRupiah(remValue)
+                : formatRupiah(paidValue);
+
+            return (
+              <Pressable
+                onPress={() => router.push({ pathname: "/notes/[id]", params: { id: item.note.id } })}
+                style={s.card}
+              >
+                <View style={s.cardRow}>
+                  <View
+                    style={[
+                      s.circleIcon,
+                      isCancelled
+                        ? { backgroundColor: C.outline }
+                        : isRed
+                          ? { backgroundColor: C.errorBg }
+                          : { backgroundColor: C.successBg },
+                    ]}
+                  >
+                    <AppIcon
+                      name="receipt"
+                      size={18}
+                      color={isCancelled ? C.muted : isRed ? C.error : C.success}
+                    />
+                  </View>
+
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <View style={s.rowBetween}>
+                      <Text style={[s.storeName, isCancelled && s.strike]} numberOfLines={1}>
+                        {storeMap.get(item.note.storeId) ?? "Toko"}
+                      </Text>
+                      <View
+                        style={[
+                          s.badge,
+                          isCancelled
+                            ? { backgroundColor: C.outline }
+                            : isRed
+                              ? { backgroundColor: C.error }
+                              : s.whiteBadge,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.badgeText,
+                            isCancelled
+                              ? { color: C.muted }
+                              : isRed
+                                ? { color: C.onPrimary }
+                                : { color: C.onSurface },
+                          ]}
+                        >
+                          {isCancelled ? "Batal" : isRed ? "Nota Merah" : "Nota Putih"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={s.dateText}>
+                      {formatShortDate(item.note.createdAt)} • {isUpfront ? "Bayar di Awal" : "Titip Jual"}
+                    </Text>
+
+                    <View style={[s.rowBetween, { marginTop: 4 }]}>
+                      <View style={s.qtyRow}>
+                        <Text style={[s.qtyText, isCancelled && s.strike]}>{totalInitial} botol</Text>
+                        {isWhitePartial ? (
+                          <View style={s.sisaChip}>
+                            <Text style={s.sisaChipText}>Sisa {totalRem}</Text>
+                          </View>
+                        ) : isConsignmentDone ? (
+                          <Text style={s.habisText}>• habis</Text>
+                        ) : null}
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={s.valCaption}>{valueCaption}</Text>
+                        <Text
+                          style={[
+                            s.valText,
+                            isCancelled && s.strike,
+                            (isRed || isWhitePartial) && { color: C.error },
+                          ]}
+                        >
+                          {valueAmount}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+            );
+          }}
+          ListFooterComponent={
+            hasMore ? (
+              <Pressable onPress={() => void loadMore()} disabled={loadingMore} style={s.loadMoreBtn}>
+                <Text style={s.loadMoreText}>
+                  {loadingMore ? "Memuat nota lama..." : "Muat lebih banyak"}
+                </Text>
+              </Pressable>
+            ) : undefined
+          }
+          ListEmptyComponent={
+            <View style={s.emptyBox}>
+              <Text style={s.emptyText}>Belum ada nota pada kategori ini.</Text>
+            </View>
+          }
+        />
+      </SheetBody>
+      {isOwner ? <OwnerBottomNav active="tagihan" /> : <SalesBottomNav active="nota" />}
+    </ScreenFrame>
   );
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F8F6F1" },
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  header: {
+  listContent: {
+    padding: 16,
+    paddingBottom: 28,
+    gap: 12,
+  },
+  headerBlock: {
+    gap: 12,
+    marginBottom: 4,
+  },
+  heroBlueCard: {
+    backgroundColor: C.primary,
+    borderRadius: 20,
+    padding: 18,
+  },
+  heroLabel: {
+    color: "rgba(255,255,255,0.85)",
+    fontSize: 13,
+    fontFamily: FontFamily.bodyMedium,
+  },
+  heroValue: {
+    color: C.onPrimary,
+    fontSize: 26,
+    fontFamily: FontFamily.headingExtraBold,
+    fontVariant: ["tabular-nums"],
+    marginTop: 2,
+  },
+  heroSub: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    marginTop: 2,
+  },
+  heroBottleTile: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: C.primaryContainer,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  filterScroll: {
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  filterChipActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  filterText: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingSemiBold,
+    color: C.muted,
+  },
+  filterTextActive: {
+    color: C.onPrimary,
+  },
+  card: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  cardRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  circleIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  rowBetween: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  storeName: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    flexShrink: 1,
+  },
+  dateText: {
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+  },
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 9999,
+  },
+  whiteBadge: {
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.onSurface,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
+  },
+  qtyRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    padding: 16,
-    backgroundColor: "#3D1700",
+    gap: 6,
   },
-  backText: { color: "#FFFFFF", fontWeight: "700" },
-  headerTitle: { color: "#FFFFFF", fontWeight: "800", fontSize: 16 },
-  tabs: { flexDirection: "row", gap: 8, padding: 12 },
-  tab: { flex: 1, paddingVertical: 8, borderRadius: 8, backgroundColor: "#FFF", alignItems: "center" },
-  tabActive: { backgroundColor: "#3D1700" },
-  tabText: { fontSize: 11, fontWeight: "700", color: "#3D1700" },
-  tabTextActive: { color: "#FFF" },
-  list: { padding: 12, paddingBottom: 32 },
-  empty: { textAlign: "center", marginTop: 32, color: "#7C7067" },
-  card: { backgroundColor: "#FFF", padding: 14, borderRadius: 12, marginBottom: 10, gap: 4 },
-  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  storeName: { fontWeight: "800", color: "#3D1700", fontSize: 15 },
-  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  badgeRed: { backgroundColor: "#FDECEC" },
-  badgeWhite: { backgroundColor: "#EAF7EF" },
-  badgeText: { fontSize: 11, fontWeight: "800" },
-  badgeTextRed: { color: "#B42318" },
-  badgeTextWhite: { color: "#1E7D44" },
-  meta: { fontSize: 12, color: "#5C4B40" },
-  remaining: { fontSize: 12, fontWeight: "700", color: "#B42318" },
+  qtyText: {
+    fontSize: 13,
+    fontFamily: FontFamily.bodyMedium,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  sisaChip: {
+    backgroundColor: C.warningBg,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 9999,
+  },
+  sisaChipText: {
+    color: C.error,
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
+  },
+  habisText: {
+    color: C.success,
+    fontSize: 12,
+    fontFamily: FontFamily.bodySemiBold,
+  },
+  valCaption: {
+    fontSize: 10,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+  },
+  valText: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  strike: {
+    textDecorationLine: "line-through",
+    color: C.muted,
+  },
+  emptyBox: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 24,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  emptyText: {
+    color: C.muted,
+    fontSize: 13,
+    fontFamily: FontFamily.bodyRegular,
+  },
+  loadMoreBtn: {
+    backgroundColor: C.card,
+    borderRadius: 9999,
+    borderWidth: 1,
+    borderColor: C.outline,
+    paddingVertical: 11,
+    alignItems: "center",
+    marginTop: 4,
+  },
+  loadMoreText: {
+    color: C.primary,
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+  },
 });

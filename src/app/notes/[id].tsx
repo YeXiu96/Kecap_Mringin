@@ -2,18 +2,25 @@ import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { AppTheme } from "@/constants/appTheme";
+import { Image } from "expo-image";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { AppIcon } from "@/components/app-icon";
+import { BlueHeader, FormSheetModal, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
+import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
-import { calculateRemainingConsignment, canAddNotePayment, canCancelNote } from "@/services/domainRules";
-import { pickCompressedPhoto, uploadPhotoToStorage } from "@/services/mediaService";
+import {
+  calculateRemainingConsignment,
+  canAddNotePayment,
+  canCancelNote,
+} from "@/services/domainRules";
+import { getSignedPhotoUrl, pickCompressedPhoto } from "@/services/mediaService";
 import {
   fetchNoteDetail,
   NoteDetail,
@@ -22,14 +29,31 @@ import {
   withdrawConsignmentStock,
 } from "@/services/noteService";
 import { cancelNote } from "@/services/settlementService";
+import { NoteItem } from "@/types/domain";
+
+const C = WireframeTheme.colors;
+
+function showMsg(title: string, msg: string) {
+  if (process.env.EXPO_OS === "web" && typeof window !== "undefined") window.alert(`${title}\n\n${msg}`);
+  else Alert.alert(title, msg);
+}
+
+type ModalKind = "payment" | "withdraw" | "return" | "cancel" | null;
 
 export default function NoteDetailScreen() {
+  const { profile } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { user, profile } = useAuth();
+
   const [detail, setDetail] = useState<NoteDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [qtyInput, setQtyInput] = useState<Record<string, string>>({});
-  const [returnReason, setReturnReason] = useState("");
+  const [modalKind, setModalKind] = useState<ModalKind>(null);
+  const [targetItem, setTargetItem] = useState<NoteItem | null>(null);
+
+  const [qtyInput, setQtyInput] = useState("1");
+  const [reasonInput, setReasonInput] = useState("");
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadDetail = useCallback(async () => {
@@ -37,8 +61,26 @@ export default function NoteDetailScreen() {
     try {
       const data = await fetchNoteDetail(id);
       setDetail(data);
+      const paths = new Set<string>();
+      if (data.note.photoPath) paths.add(data.note.photoPath);
+      data.payments.forEach((p) => {
+        if (p.photoPath) paths.add(p.photoPath);
+      });
+      data.returns.forEach((r) => {
+        if (r.photoPath) paths.add(r.photoPath);
+      });
+      if (paths.size > 0) {
+        const entries = await Promise.all(
+          [...paths].map(async (p) => [p, await getSignedPhotoUrl(p)] as const)
+        );
+        const resolved: Record<string, string> = {};
+        for (const [p, url] of entries) {
+          if (url) resolved[p] = url;
+        }
+        setSignedUrls(resolved);
+      }
     } catch (err: any) {
-      Alert.alert("Gagal Memuat", err.message);
+      console.warn("Gagal memuat detail nota:", err?.message);
     } finally {
       setLoading(false);
     }
@@ -50,232 +92,763 @@ export default function NoteDetailScreen() {
     }, [loadDetail])
   );
 
+  const openModal = (kind: ModalKind, item?: NoteItem) => {
+    setModalKind(kind);
+    setTargetItem(item ?? detail?.items[0] ?? null);
+    setQtyInput("1");
+    setReasonInput("");
+    setPhotoUri(null);
+  };
+
+  const handlePickPhoto = async (useCamera: boolean) => {
+    try {
+      const uri = await pickCompressedPhoto(useCamera);
+      if (uri) setPhotoUri(uri);
+    } catch (err: any) {
+      showMsg("Foto", err?.message || "Gagal mengambil foto.");
+    }
+  };
+
+  const handleConfirmModal = async () => {
+    if (!detail || !profile) return;
+    setBusy(true);
+    try {
+      if (modalKind === "cancel") {
+        if (!reasonInput.trim()) {
+          showMsg("Validasi", "Alasan pembatalan wajib diisi.");
+          return;
+        }
+        await cancelNote(detail.note.id, reasonInput.trim());
+        setModalKind(null);
+        await loadDetail();
+        showMsg("Nota Dibatalkan", "Status nota diperbarui menjadi Batal.");
+        return;
+      }
+
+      if (!targetItem) return;
+      const qty = Number(qtyInput);
+      if (!qty || qty <= 0) {
+        showMsg("Validasi", "Jumlah botol harus lebih dari 0.");
+        return;
+      }
+
+      if (modalKind === "payment") {
+        const res = await recordConsignmentPayment({
+          noteId: detail.note.id,
+          noteItemId: targetItem.id,
+          qtyPaid: qty,
+          localPhotoUri: photoUri ?? undefined,
+          salesId: profile.id,
+        });
+        setModalKind(null);
+        await loadDetail();
+        showMsg(
+          res.queued ? "Disimpan Offline" : "Penjualan Tercatat",
+          res.queued
+            ? "Pembayaran dan foto nota putih masuk antrean offline."
+            : "Pembayaran berhasil dicatat. Nota berubah Putih dengan pembaruan sisa."
+        );
+      } else if (modalKind === "withdraw") {
+        const res = await withdrawConsignmentStock({
+          noteId: detail.note.id,
+          noteItemId: targetItem.id,
+          qty,
+          salesId: profile.id,
+        });
+        setModalKind(null);
+        await loadDetail();
+        showMsg(res.queued ? "Disimpan Offline" : "Berhasil", `${qty} botol ditarik ke stok layak sales.`);
+      } else if (modalKind === "return") {
+        if (!reasonInput.trim()) {
+          showMsg("Validasi", "Alasan retur wajib diisi.");
+          return;
+        }
+        const res = await recordReturn({
+          noteId: detail.note.id,
+          noteItemId: targetItem.id,
+          qty,
+          reason: reasonInput.trim(),
+          localPhotoUri: photoUri ?? undefined,
+          salesId: profile.id,
+        });
+        setModalKind(null);
+        await loadDetail();
+        showMsg(res.queued ? "Disimpan Offline" : "Retur Tercatat", "Retur barang cacat berhasil disimpan.");
+      }
+    } catch (err: any) {
+      showMsg("Gagal", err?.message || "Terjadi kesalahan.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading || !detail) {
     return (
-      <View style={s.center}>
-        <ActivityIndicator size="large" color={AppTheme.colors.primary} />
-      </View>
+      <ScreenFrame>
+        <BlueHeader title="Detail Nota" showBack />
+        <SheetBody>
+          <View style={s.center}>
+            <ActivityIndicator size="large" color={C.primary} />
+            <Text style={s.meta}>Memuat detail nota...</Text>
+          </View>
+        </SheetBody>
+      </ScreenFrame>
     );
   }
 
-  const allowPayment = canAddNotePayment(profile, detail.note);
-  const allowCancel = canCancelNote(profile, detail.note, detail.payments.length > 0);
+  const { note, items, payments, returns } = detail;
+  const isCancelled = note.lifecycleStatus === "CANCELLED";
+  const isRed = note.colorStatus === "RED" && !isCancelled;
+  const totalInitial = items.reduce((sum, it) => sum + it.qtyInitial, 0);
+  const totalPaid = items.reduce((sum, it) => sum + it.qtyPaid, 0);
+  const totalRemaining = items.reduce((sum, it) => sum + calculateRemainingConsignment(it), 0);
+  const totalInitialValue = items.reduce((sum, it) => sum + it.qtyInitial * it.storePriceSnapshot, 0);
+  const totalPaidValue = items.reduce((sum, it) => sum + it.qtyPaid * it.storePriceSnapshot, 0);
+  const totalRemValue = items.reduce(
+    (sum, it) => sum + calculateRemainingConsignment(it) * it.storePriceSnapshot,
+    0
+  );
 
-  const handleCancel = async () => {
-    if (!returnReason.trim()) {
-      Alert.alert("Validasi", "Isi alasan pembatalan di kolom alasan terlebih dahulu.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await cancelNote(detail.note.id, returnReason);
-      await loadDetail();
-      Alert.alert("Berhasil", "Nota berhasil dibatalkan.");
-    } catch (err: any) {
-      Alert.alert("Gagal Batal", err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const getItemQty = (itemId: string) => Number(qtyInput[itemId] || "0");
-
-  const handlePay = async (itemId: string) => {
-    const qty = getItemQty(itemId);
-    if (!qty || qty <= 0) {
-      Alert.alert("Validasi", "Masukkan jumlah botol yang dibayar.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await recordConsignmentPayment({ noteId: detail.note.id, noteItemId: itemId, qtyPaid: qty });
-      await loadDetail();
-      Alert.alert("Berhasil", `Pembayaran ${qty} botol tercatat.`);
-    } catch (err: any) {
-      Alert.alert("Gagal Bayar", err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleWithdraw = async (itemId: string) => {
-    const qty = getItemQty(itemId);
-    if (!qty || qty <= 0) {
-      Alert.alert("Validasi", "Masukkan jumlah botol yang ditarik.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await withdrawConsignmentStock({
-        noteId: detail.note.id,
-        noteItemId: itemId,
-        qty,
-        salesId: user?.id,
-      });
-      await loadDetail();
-      Alert.alert("Berhasil", `${qty} botol ditarik kembali ke stok sales.`);
-    } catch (err: any) {
-      Alert.alert("Gagal Tarik", err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleReturn = async (itemId: string) => {
-    const qty = getItemQty(itemId);
-    if (!qty || qty <= 0) {
-      Alert.alert("Validasi", "Masukkan jumlah botol yang diretur.");
-      return;
-    }
-    if (!returnReason.trim()) {
-      Alert.alert("Validasi", "Isi alasan retur terlebih dahulu.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const localUri = await pickCompressedPhoto(false);
-      let photoPath: string | undefined;
-      if (localUri) {
-        photoPath = await uploadPhotoToStorage(localUri, "returns", `${Date.now()}`);
-      }
-      await recordReturn({
-        noteId: detail.note.id,
-        noteItemId: itemId,
-        qty,
-        reason: returnReason,
-        photoPath,
-        salesId: user?.id,
-      });
-      setReturnReason("");
-      await loadDetail();
-      Alert.alert("Berhasil", `Retur ${qty} botol dicatat.`);
-    } catch (err: any) {
-      Alert.alert("Gagal Retur", err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const canPay = canAddNotePayment(profile, note) && totalRemaining > 0;
+  const hasPaymentsOrSettlement = payments.length > 0;
+  const canCancel = canCancelNote(profile, note, hasPaymentsOrSettlement);
 
   return (
-    <View style={s.container}>
-      <View style={s.header}>
-        <Pressable onPress={() => router.back()}>
-          <Text style={s.backText}>← Kembali</Text>
-        </Pressable>
-        <Text style={s.headerTitle}>Detail Nota ({detail.note.colorStatus})</Text>
-        <View style={{ width: 60 }} />
-      </View>
+    <ScreenFrame>
+      <BlueHeader
+        title={isCancelled ? "Nota Dibatalkan" : isRed ? "Detail Nota" : "Detail Nota Putih"}
+        subtitle={`${note.noteType === "UPFRONT" ? "Bayar di Awal" : "Titip Jual"} • ${formatShortDate(note.createdAt)}`}
+        showBack
+      />
+      <SheetBody>
+        <ScrollView
+          contentContainerStyle={s.content}
+          contentInsetAdjustmentBehavior="automatic"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Hero Biru sesuai wireframes/Sales/detail_nota_merah & detail_nota_putih */}
+          <View style={s.heroBlueCard}>
+            <View style={s.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <View style={s.heroTagRow}>
+                  <Text style={s.heroLabel}>
+                    {isCancelled ? "Dibatalkan" : isRed ? "Nilai titipan" : "Sudah Dibayar"}
+                  </Text>
+                  <View
+                    style={[
+                      s.heroBadge,
+                      isCancelled
+                        ? { backgroundColor: C.muted }
+                        : isRed
+                          ? { backgroundColor: C.error }
+                          : { backgroundColor: C.card },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        s.heroBadgeText,
+                        isCancelled || isRed ? { color: C.onPrimary } : { color: C.onSurface },
+                      ]}
+                    >
+                      {isCancelled ? "Batal" : isRed ? "Nota Merah" : "Nota Putih"}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={s.heroValue}>
+                  {formatRupiah(isRed ? totalRemValue : totalPaidValue)}
+                </Text>
+                <Text style={s.heroSub}>
+                  {totalInitial} botol • {totalPaid} laku • {totalRemaining} sisa
+                </Text>
+              </View>
+              <View style={s.heroBottleTile}>
+                <AppIcon name="bottle" size={26} color={C.primary} />
+              </View>
+            </View>
+          </View>
 
-      <FlatList
-        data={detail.items}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={s.list}
-        ListHeaderComponent={
-          <View style={s.infoBox}>
-            <Text style={s.infoTitle}>
-              {detail.note.noteType === "UPFRONT" ? "Bayar di Awal (Putih)" : "Titip Jual"} • {detail.note.lifecycleStatus}
-            </Text>
-            <TextInput
-              style={s.input}
-              value={returnReason}
-              onChangeText={setReturnReason}
-              placeholder="Alasan retur atau pembatalan nota..."
-            />
-            {allowCancel && (
-              <Pressable style={s.btnRed} onPress={handleCancel} disabled={busy}>
-                <Text style={s.btnText}>Batalkan Nota</Text>
-              </Pressable>
+          {note.cancelReason ? (
+            <View style={s.cancelNotice}>
+              <Text style={s.cancelNoticeText}>Alasan batal: {note.cancelReason}</Text>
+            </View>
+          ) : null}
+
+          {/* 2-Kolom Lunas & Sisa sesuai wireframe */}
+          <View style={s.twoColRow}>
+            <View style={s.statTile}>
+              <View style={s.rowBetween}>
+                <View style={[s.smallIcon, { backgroundColor: C.successBg }]}>
+                  <AppIcon name="check" size={16} color={C.success} />
+                </View>
+                <Text style={[s.tileBadge, { color: C.success }]}>Lunas</Text>
+              </View>
+              <Text style={s.tileBigNum}>{totalPaid} botol</Text>
+              <Text style={s.meta}>Botol Putih</Text>
+            </View>
+
+            <View style={s.statTile}>
+              <View style={s.rowBetween}>
+                <View style={[s.smallIcon, { backgroundColor: C.errorBg }]}>
+                  <AppIcon name="history" size={16} color={C.error} />
+                </View>
+                <Text style={[s.tileBadge, { color: C.error }]}>Sisa</Text>
+              </View>
+              <Text style={[s.tileBigNum, totalRemaining > 0 && { color: C.error }]}>
+                {totalRemaining} botol
+              </Text>
+              <Text style={s.meta}>Sisa di Toko</Text>
+            </View>
+          </View>
+
+          {/* Kartu Foto Nota Fisik */}
+          {note.photoPath && signedUrls[note.photoPath] ? (
+            <Pressable
+              onPress={() => setPreviewPhotoUrl(signedUrls[note.photoPath!])}
+              style={s.photoCard}
+            >
+              <Image source={{ uri: signedUrls[note.photoPath] }} style={s.photoThumb} contentFit="cover" />
+              <View style={{ flex: 1 }}>
+                <Text style={s.itemName}>Foto nota fisik tersimpan</Text>
+                <Text style={s.meta}>Ketuk untuk memperbesar</Text>
+              </View>
+              <View style={[s.smallIcon, { backgroundColor: C.primaryContainer }]}>
+                <AppIcon name="eye" size={16} color={C.primary} />
+              </View>
+            </Pressable>
+          ) : null}
+
+          {/* Rincian Produk & Harga */}
+          <View style={s.card}>
+            <View style={s.cardHeaderRow}>
+              <View style={[s.smallIcon, { backgroundColor: C.primaryContainer }]}>
+                <AppIcon name="wallet" size={16} color={C.primary} />
+              </View>
+              <Text style={s.sectionTitle}>Rincian Produk &amp; Harga</Text>
+            </View>
+
+            {items.map((item) => {
+              const rem = calculateRemainingConsignment(item);
+              return (
+                <View key={item.id} style={s.itemBox}>
+                  <View style={s.rowBetween}>
+                    <Text style={s.itemName}>{item.productNameSnapshot}</Text>
+                    <Text style={s.itemPrice}>{formatRupiah(item.storePriceSnapshot)}/btl</Text>
+                  </View>
+                  <Text style={s.meta}>
+                    Awal: {item.qtyInitial} • Dibayar: {item.qtyPaid} • Ditarik: {item.qtyWithdrawn} • Rusak: {item.qtyDamaged}
+                    {note.noteType === "CONSIGNMENT" && rem > 0 ? (
+                      <Text style={{ color: C.error, fontFamily: FontFamily.bodyBold }}> • Sisa: {rem}</Text>
+                    ) : null}
+                  </Text>
+
+                  {!isCancelled && (
+                    <View style={s.itemActions}>
+                      {canPay && rem > 0 && (
+                        <Pressable onPress={() => openModal("payment", item)} style={s.actPrimary}>
+                          <Text style={s.actPrimaryText}>Catat Penjualan</Text>
+                        </Pressable>
+                      )}
+                      {canPay && rem > 0 && (
+                        <Pressable onPress={() => openModal("withdraw", item)} style={s.actSecondary}>
+                          <Text style={s.actSecondaryText}>Tarik Sisa</Text>
+                        </Pressable>
+                      )}
+                      <Pressable onPress={() => openModal("return", item)} style={s.actDanger}>
+                        <Text style={s.actDangerText}>Retur Barang</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+
+            <View style={s.priceDivider} />
+            <View style={s.rowBetween}>
+              <Text style={s.meta}>Total awal ({totalInitial} botol)</Text>
+              <Text style={s.itemPrice}>{formatRupiah(totalInitialValue)}</Text>
+            </View>
+            <View style={s.rowBetween}>
+              <Text style={s.meta}>Uang dibayar toko</Text>
+              <Text style={[s.itemPrice, { color: C.success }]}>{formatRupiah(totalPaidValue)}</Text>
+            </View>
+            <View style={s.rowBetween}>
+              <Text style={s.itemName}>Nilai titipan ({totalRemaining} sisa)</Text>
+              <Text style={[s.itemPrice, { color: totalRemaining > 0 ? C.error : C.success }]}>
+                {formatRupiah(totalRemValue)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Riwayat Pembayaran */}
+          <View style={s.card}>
+            <Text style={s.sectionTitle}>Riwayat Pembayaran ({payments.length})</Text>
+            {payments.length === 0 ? (
+              <Text style={s.meta}>Belum ada pembayaran tercatat.</Text>
+            ) : (
+              payments.map((p) => (
+                <View key={p.id} style={s.historyRow}>
+                  <View style={[s.smallIcon, { backgroundColor: C.successBg }]}>
+                    <AppIcon name="history" size={16} color={C.success} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.itemName}>
+                      {formatShortDate(p.paidAt)} • {p.qtyPaid} botol laku
+                    </Text>
+                    <Text style={s.meta}>
+                      {formatShortTime(p.paidAt)} • {p.settlementId ? "Sudah disetor" : "Belum disetor"}
+                    </Text>
+                    {p.photoPath && signedUrls[p.photoPath] ? (
+                      <Pressable onPress={() => setPreviewPhotoUrl(signedUrls[p.photoPath!])}>
+                        <Text style={s.photoLink}>Lihat foto nota putih</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  <Text style={[s.itemPrice, { color: C.success }]}>{formatRupiah(p.amountReceived)}</Text>
+                </View>
+              ))
             )}
           </View>
-        }
-        renderItem={({ item }) => {
-          const remaining = calculateRemainingConsignment(item);
-          return (
+
+          {/* Riwayat Retur */}
+          {returns.length > 0 && (
             <View style={s.card}>
-              <Text style={s.itemTitle}>{item.productNameSnapshot}</Text>
-              <Text style={s.itemMeta}>
-                Awal: {item.qtyInitial} • Dibayar: {item.qtyPaid} • Ditarik: {item.qtyWithdrawn} • Rusak: {item.qtyDamaged}
-              </Text>
-              <Text style={s.itemMeta}>
-                Harga Toko: Rp{item.storePriceSnapshot.toLocaleString("id-ID")} • Sisa Titipan: {remaining} btl
-              </Text>
-
-              {detail.note.lifecycleStatus !== "CANCELLED" && (
-                <>
-                  <TextInput
-                    style={s.input}
-                    keyboardType="number-pad"
-                    value={qtyInput[item.id] ?? ""}
-                    onChangeText={(val) => setQtyInput((p) => ({ ...p, [item.id]: val }))}
-                    placeholder="Jumlah botol (bayar / tarik / retur)"
-                  />
-                  <View style={s.actions}>
-                    {allowPayment && remaining > 0 && (
-                      <>
-                        <Pressable style={s.btnGreen} onPress={() => handlePay(item.id)} disabled={busy}>
-                          <Text style={s.btnText}>Bayar</Text>
-                        </Pressable>
-                        <Pressable style={s.btnAmber} onPress={() => handleWithdraw(item.id)} disabled={busy}>
-                          <Text style={s.btnText}>Tarik</Text>
-                        </Pressable>
-                      </>
-                    )}
-                    <Pressable style={s.btnRed} onPress={() => handleReturn(item.id)} disabled={busy}>
-                      <Text style={s.btnText}>Retur</Text>
-                    </Pressable>
+              <Text style={s.sectionTitle}>Riwayat Retur ({returns.length})</Text>
+              {returns.map((r) => (
+                <View key={r.id} style={s.historyRow}>
+                  <View style={[s.smallIcon, { backgroundColor: C.errorBg }]}>
+                    <AppIcon name="warning" size={16} color={C.error} />
                   </View>
-                </>
-              )}
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.itemName}>
+                      {r.qty} botol • {r.resolution === "REPLACE_GOOD" ? "Ganti Baru" : "Kerugian Produksi"}
+                    </Text>
+                    <Text style={s.meta}>{r.reason}</Text>
+                    {r.photoPath && signedUrls[r.photoPath] ? (
+                      <Pressable onPress={() => setPreviewPhotoUrl(signedUrls[r.photoPath!])}>
+                        <Text style={s.photoLink}>Lihat foto barang retur</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ))}
             </View>
-          );
-        }}
-        ListFooterComponent={
-          <View style={s.historyBox}>
-            <Text style={s.sectionTitle}>Riwayat Pembayaran ({detail.payments.length})</Text>
-            {detail.payments.map((p) => (
-              <Text key={p.id} style={s.historyRow}>
-                • {p.qtyPaid} btl — Rp{p.amountReceived.toLocaleString("id-ID")} (Setoran: Rp{p.factoryAmount.toLocaleString("id-ID")})
-              </Text>
-            ))}
+          )}
 
-            <Text style={[s.sectionTitle, { marginTop: 12 }]}>Riwayat Retur ({detail.returns.length})</Text>
-            {detail.returns.map((r) => (
-              <Text key={r.id} style={s.historyRow}>
-                • {r.qty} btl ({r.resolution}) — {r.reason}
+          {canCancel ? (
+            <Pressable onPress={() => openModal("cancel")} style={s.cancelNoteBtn}>
+              <Text style={s.cancelNoteText}>Batalkan Nota</Text>
+            </Pressable>
+          ) : !isCancelled && hasPaymentsOrSettlement ? (
+            <Text style={s.lockedNoteHint}>
+              Nota tidak dapat dibatalkan oleh sales karena sudah ada pembayaran.
+            </Text>
+          ) : null}
+        </ScrollView>
+      </SheetBody>
+
+      <FormSheetModal visible={Boolean(modalKind)} onClose={() => setModalKind(null)}>
+        <View style={s.modalCard}>
+          <Text style={s.modalTitle}>
+            {modalKind === "payment"
+              ? "Catat Penjualan Titip Jual"
+              : modalKind === "withdraw"
+                ? "Tarik Sisa Titipan"
+                : modalKind === "return"
+                  ? "Catat Retur Barang Cacat"
+                  : "Batalkan Nota"}
+          </Text>
+
+          {modalKind !== "cancel" && targetItem && (
+            <>
+              <Text style={s.meta}>
+                Produk: {targetItem.productNameSnapshot} (sisa {calculateRemainingConsignment(targetItem)} btl)
               </Text>
-            ))}
+              <Text style={s.label}>Jumlah Botol</Text>
+              <TextInput
+                style={s.input}
+                value={qtyInput}
+                onChangeText={setQtyInput}
+                keyboardType="numeric"
+              />
+            </>
+          )}
+
+          {(modalKind === "return" || modalKind === "cancel") && (
+            <>
+              <Text style={s.label}>Alasan (Wajib)</Text>
+              <TextInput
+                style={s.input}
+                value={reasonInput}
+                onChangeText={setReasonInput}
+                placeholder={modalKind === "return" ? "Botol pecah / kedaluwarsa" : "Alasan pembatalan nota"}
+              />
+            </>
+          )}
+
+          {(modalKind === "payment" || modalKind === "return") && (
+            <View style={{ gap: 8 }}>
+              <Text style={s.label}>
+                {modalKind === "payment" ? "Foto Nota Putih" : "Foto Barang Retur"}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable onPress={() => void handlePickPhoto(true)} style={s.photoBtn}>
+                  <AppIcon name="camera" size={16} color={C.primary} />
+                  <Text style={s.photoBtnText}>Kamera</Text>
+                </Pressable>
+                <Pressable onPress={() => void handlePickPhoto(false)} style={s.photoBtn}>
+                  <AppIcon name="photo" size={16} color={C.primary} />
+                  <Text style={s.photoBtnText}>Galeri</Text>
+                </Pressable>
+              </View>
+              {photoUri ? <Image source={{ uri: photoUri }} style={s.preview} contentFit="cover" /> : null}
+            </View>
+          )}
+
+          <View style={s.modalActions}>
+            <Pressable onPress={() => setModalKind(null)} style={s.btnSecondary}>
+              <Text style={s.btnSecondaryText}>Tutup</Text>
+            </Pressable>
+            <Pressable onPress={() => void handleConfirmModal()} disabled={busy} style={s.btnPrimary}>
+              <Text style={s.btnPrimaryText}>{busy ? "Menyimpan..." : "Simpan"}</Text>
+            </Pressable>
           </View>
-        }
-      />
-    </View>
+        </View>
+      </FormSheetModal>
+
+      <FormSheetModal visible={Boolean(previewPhotoUrl)} onClose={() => setPreviewPhotoUrl(null)}>
+        <View style={s.modalCard}>
+          <Text style={s.modalTitle}>Bukti Foto</Text>
+          {previewPhotoUrl ? (
+            <Image source={{ uri: previewPhotoUrl }} style={s.fullPreview} contentFit="contain" />
+          ) : null}
+          <Pressable onPress={() => setPreviewPhotoUrl(null)} style={s.btnSecondary}>
+            <Text style={s.btnSecondaryText}>Tutup</Text>
+          </Pressable>
+        </View>
+      </FormSheetModal>
+    </ScreenFrame>
   );
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F8F6F1" },
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  header: {
+  center: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 10,
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 36,
+    gap: 12,
+  },
+  heroBlueCard: {
+    backgroundColor: C.primary,
+    borderRadius: 20,
+    padding: 18,
+  },
+  heroTagRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    padding: 16,
-    backgroundColor: "#3D1700",
+    gap: 8,
   },
-  backText: { color: "#FFFFFF", fontWeight: "700" },
-  headerTitle: { color: "#FFFFFF", fontWeight: "800", fontSize: 16 },
-  list: { padding: 14, paddingBottom: 40 },
-  infoBox: { backgroundColor: "#FFF", padding: 12, borderRadius: 10, marginBottom: 10, gap: 8 },
-  infoTitle: { fontWeight: "800", color: "#3D1700" },
-  input: { backgroundColor: "#FFF", borderWidth: 1, borderColor: "#DDD", borderRadius: 8, padding: 8, marginTop: 6 },
-  card: { backgroundColor: "#FFF", padding: 12, borderRadius: 10, marginBottom: 10, gap: 4 },
-  itemTitle: { fontWeight: "800", color: "#3D1700", fontSize: 15 },
-  itemMeta: { fontSize: 12, color: "#5C4B40" },
-  actions: { flexDirection: "row", gap: 8, marginTop: 8 },
-  btnGreen: { flex: 1, backgroundColor: "#1E7D44", padding: 10, borderRadius: 8, alignItems: "center" },
-  btnAmber: { flex: 1, backgroundColor: "#C87D20", padding: 10, borderRadius: 8, alignItems: "center" },
-  btnRed: { flex: 1, backgroundColor: "#B42318", padding: 10, borderRadius: 8, alignItems: "center" },
-  btnText: { color: "#FFF", fontWeight: "800", fontSize: 12 },
-  historyBox: { backgroundColor: "#FFF", padding: 12, borderRadius: 10, marginTop: 8, gap: 4 },
-  sectionTitle: { fontWeight: "800", color: "#3D1700", fontSize: 14 },
-  historyRow: { fontSize: 12, color: "#5C4B40" },
+  heroLabel: {
+    color: "rgba(255,255,255,0.85)",
+    fontSize: 13,
+    fontFamily: FontFamily.bodyMedium,
+  },
+  heroBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 9999,
+  },
+  heroBadgeText: {
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
+  },
+  heroValue: {
+    color: C.onPrimary,
+    fontSize: 28,
+    fontFamily: FontFamily.headingExtraBold,
+    fontVariant: ["tabular-nums"],
+    marginTop: 4,
+  },
+  heroSub: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    marginTop: 2,
+  },
+  heroBottleTile: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: C.primaryContainer,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  cancelNotice: {
+    backgroundColor: C.errorBg,
+    borderRadius: 14,
+    padding: 12,
+  },
+  cancelNoticeText: {
+    color: C.error,
+    fontSize: 12,
+    fontFamily: FontFamily.bodySemiBold,
+  },
+  twoColRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  statTile: {
+    flex: 1,
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 6,
+  },
+  smallIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  tileBadge: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+  },
+  tileBigNum: {
+    fontSize: 18,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  photoCard: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: C.outline,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  photoThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: C.outline,
+  },
+  card: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 10,
+  },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  rowBetween: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  itemBox: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: C.divider,
+    gap: 6,
+  },
+  itemName: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  itemPrice: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  meta: {
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+    fontVariant: ["tabular-nums"],
+  },
+  itemActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 4,
+  },
+  actPrimary: {
+    backgroundColor: C.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+  },
+  actPrimaryText: {
+    color: C.onPrimary,
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+  },
+  actSecondary: {
+    backgroundColor: C.primaryContainer,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+  },
+  actSecondaryText: {
+    color: C.primary,
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+  },
+  actDanger: {
+    backgroundColor: C.errorBg,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+  },
+  actDangerText: {
+    color: C.error,
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+  },
+  priceDivider: {
+    height: 1,
+    backgroundColor: C.divider,
+    marginVertical: 2,
+  },
+  historyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: C.divider,
+  },
+  photoLink: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+    marginTop: 3,
+  },
+  cancelNoteBtn: {
+    backgroundColor: C.errorBg,
+    borderWidth: 1,
+    borderColor: C.error,
+    borderRadius: 9999,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  cancelNoteText: {
+    color: C.error,
+    fontSize: 14,
+    fontFamily: FontFamily.headingBold,
+  },
+  lockedNoteHint: {
+    textAlign: "center",
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+    paddingHorizontal: 16,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 480,
+    backgroundColor: C.card,
+    padding: 20,
+    gap: 10,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  label: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  input: {
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.onSurface,
+  },
+  photoBtn: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 6,
+    backgroundColor: C.primaryContainer,
+    paddingVertical: 10,
+    borderRadius: 9999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  photoBtnText: {
+    color: C.primary,
+    fontFamily: FontFamily.headingBold,
+    fontSize: 13,
+  },
+  preview: {
+    width: "100%",
+    height: 140,
+    borderRadius: 12,
+  },
+  fullPreview: {
+    width: "100%",
+    height: 360,
+    borderRadius: 14,
+    backgroundColor: C.surface,
+  },
+  modalActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 8,
+  },
+  btnSecondary: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 9999,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+    alignItems: "center",
+  },
+  btnSecondaryText: {
+    color: C.muted,
+    fontFamily: FontFamily.headingBold,
+  },
+  btnPrimary: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 9999,
+    backgroundColor: C.primary,
+    alignItems: "center",
+  },
+  btnPrimaryText: {
+    color: C.onPrimary,
+    fontFamily: FontFamily.headingBold,
+  },
 });

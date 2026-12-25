@@ -2,9 +2,7 @@ import React, { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,17 +10,17 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
-import { AppTheme } from "@/constants/appTheme";
-import { MRINGIN_LOGO_IMAGE } from "@/constants/productImages";
+import { AppIcon } from "@/components/app-icon";
+import { ScreenFrame, SheetBody } from "@/components/wireframe-shell";
+import { FontFamily, WireframeTheme } from "@/constants/theme";
 import { supabase } from "@/lib/supabase";
 
+const C = WireframeTheme.colors;
+
 function showAuthAlert(title: string, message: string, onOk?: () => void) {
-  if (Platform.OS === "web") {
-    if (typeof window !== "undefined") {
-      window.alert(`${title}\n\n${message}`);
-    }
+  if (process.env.EXPO_OS === "web") {
+    if (typeof window !== "undefined") window.alert(`${title}\n\n${message}`);
     if (onOk) onOk();
   } else {
     Alert.alert(title, message, [{ text: "OK", onPress: onOk }]);
@@ -33,6 +31,7 @@ export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -47,12 +46,10 @@ export default function LoginScreen() {
       setErrorMessage("Harap masukkan email dan kata sandi.");
       return;
     }
-
     if (cleanPassword.length < 6) {
-      setErrorMessage("Kata sandi minimal harus terdiri dari 6 karakter.");
+      setErrorMessage("Kata sandi minimal 6 karakter.");
       return;
     }
-
     if (isRegistering && !cleanFullName) {
       setErrorMessage("Harap masukkan nama lengkap Anda.");
       return;
@@ -61,57 +58,34 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       if (isRegistering) {
-        // ALUR DAFTAR (SIGN UP)
-        const { data, error } = await supabase.auth.signUp({
+        const { error } = await supabase.auth.signUp({
           email: cleanEmail,
           password: cleanPassword,
           options: {
             data: {
               full_name: cleanFullName,
               callsign: cleanFullName,
-              role: "customer",
+              role: "sales",
             },
           },
         });
-
         if (error) {
-          if (error.message.toLowerCase().includes("already registered")) {
-            setErrorMessage("Email ini sudah terdaftar. Silakan langsung masuk.");
-            setIsRegistering(false);
-            setPassword("");
-          } else {
-            setErrorMessage(error.message);
-          }
+          setErrorMessage(error.message);
         } else {
-          const isEmailConfirmationRequired =
-            data.user && !data.session && data.user.identities && data.user.identities.length > 0;
-
-          if (isEmailConfirmationRequired) {
-            showAuthAlert(
-              "Pendaftaran Berhasil!",
-              "Akun sales berhasil dibuat dengan status nonaktif. Silakan verifikasi email (jika diminta) lalu tunggu aktivasi dari Owner.",
-              () => {
-                setIsRegistering(false);
-                setPassword("");
-              }
-            );
-          } else {
-            showAuthAlert(
-              "Pendaftaran Berhasil!",
-              "Akun sales Anda terdaftar dengan status nonaktif. Hubungi Owner untuk mengaktifkan akun sebelum mulai mencatat nota.",
-              () => {
-                setIsRegistering(false);
-              }
-            );
-          }
+          showAuthAlert(
+            "Pendaftaran Berhasil",
+            "Akun sales berhasil dibuat. Minta Owner mengaktifkan akun Anda sebelum mulai mencatat nota.",
+            () => {
+              setIsRegistering(false);
+              setPassword("");
+            }
+          );
         }
       } else {
-        // ALUR MASUK (SIGN IN)
         const { data, error } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
           password: cleanPassword,
         });
-
         if (error) {
           setErrorMessage(error.message || "Email atau kata sandi tidak valid.");
         } else if (data.session) {
@@ -119,335 +93,314 @@ export default function LoginScreen() {
         }
       }
     } catch (err: any) {
-      setErrorMessage(
-        err.message || "Tidak dapat terhubung ke server Supabase. Pastikan koneksi internet aktif."
-      );
+      setErrorMessage(err?.message || "Tidak dapat terhubung ke server Supabase.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <View style={styles.pageWrapper}>
-      <SafeAreaView style={styles.mobileFrame}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.keyboardView}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.containerBox}>
-            {/* Brand Header */}
-            <View style={styles.header}>
-              <View style={styles.brandIconCircle}>
-                <Image
-                  source={MRINGIN_LOGO_IMAGE}
-                  style={styles.brandLogoImg}
-                  resizeMode="cover"
-                />
-              </View>
-              <Text style={styles.brandTitle}>KECAP MRINGIN</Text>
-              <Text style={styles.brandTagline}>Cita Rasa Warisan Nusantara Sejak 1980</Text>
-            </View>
+    <ScreenFrame>
+      <View style={s.topBanner}>
+        <View style={s.logoCircle}>
+          <AppIcon name="bottle" size={24} color={C.onPrimary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.appTitle}>Nota Sales Mringin</Text>
+          <Text style={s.appSubtitle}>Catatan distribusi &amp; setoran kecap</Text>
+        </View>
+      </View>
 
-            {/* Auth Card */}
-            <View style={styles.card}>
-              {/* Segmented Tab Pill */}
-              <View style={styles.tabContainer}>
+      <SheetBody>
+        <KeyboardAvoidingView
+          behavior={process.env.EXPO_OS === "ios" ? "padding" : undefined}
+          style={{ flex: 1 }}
+        >
+          <ScrollView
+            contentContainerStyle={s.scrollContent}
+            contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={s.card}>
+              <View style={s.tabRow}>
                 <Pressable
-                  style={[styles.tabButton, !isRegistering && styles.tabButtonActive]}
                   onPress={() => {
                     setIsRegistering(false);
                     setErrorMessage(null);
                   }}
+                  style={[s.tabBtn, !isRegistering && s.tabBtnActive]}
                 >
-                  <Text style={[styles.tabText, !isRegistering && styles.tabTextActive]}>
-                    Masuk
-                  </Text>
+                  <Text style={[s.tabText, !isRegistering && s.tabTextActive]}>Masuk</Text>
                 </Pressable>
                 <Pressable
-                  style={[styles.tabButton, isRegistering && styles.tabButtonActive]}
                   onPress={() => {
                     setIsRegistering(true);
                     setErrorMessage(null);
                   }}
+                  style={[s.tabBtn, isRegistering && s.tabBtnActive]}
                 >
-                  <Text style={[styles.tabText, isRegistering && styles.tabTextActive]}>
-                    Daftar Baru
-                  </Text>
+                  <Text style={[s.tabText, isRegistering && s.tabTextActive]}>Daftar Sales</Text>
                 </Pressable>
               </View>
 
-              {/* Error Banner */}
-              {errorMessage && (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorIcon}>⚠️</Text>
-                  <Text style={styles.errorText}>{errorMessage}</Text>
+              <Text style={s.cardTitle}>
+                {isRegistering ? "Daftar Akun Sales" : "Masuk ke Akun Sales"}
+              </Text>
+              <Text style={s.cardSub}>
+                {isRegistering
+                  ? "Setelah mendaftar, akun perlu diaktifkan oleh Owner gudang."
+                  : "Gunakan email yang sudah didaftarkan owner."}
+              </Text>
+
+              {errorMessage ? (
+                <View style={s.errorBox}>
+                  <AppIcon name="warning" size={16} color={C.error} />
+                  <Text style={s.errorText}>{errorMessage}</Text>
+                </View>
+              ) : null}
+
+              {isRegistering && (
+                <View style={s.fieldGroup}>
+                  <Text style={s.label}>Nama Lengkap</Text>
+                  <View style={s.inputShell}>
+                    <View style={s.inputBadge}>
+                      <AppIcon name="person" size={16} color={C.primary} />
+                    </View>
+                    <TextInput
+                      style={s.input}
+                      placeholder="Contoh: Mas Hendra"
+                      placeholderTextColor={C.muted}
+                      value={fullName}
+                      onChangeText={setFullName}
+                      editable={!loading}
+                    />
+                  </View>
                 </View>
               )}
 
-              {/* Form Input Fields */}
-              {isRegistering && (
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>NAMA LENGKAP</Text>
+              <View style={s.fieldGroup}>
+                <Text style={s.label}>Email</Text>
+                <View style={s.inputShell}>
+                  <View style={s.inputBadge}>
+                    <AppIcon name="mail" size={16} color={C.primary} />
+                  </View>
                   <TextInput
-                    style={styles.input}
-                    placeholder="Contoh: Budi Santoso"
-                    placeholderTextColor={AppTheme.colors.textMuted}
-                    value={fullName}
-                    onChangeText={setFullName}
-                    autoCapitalize="words"
+                    style={s.input}
+                    placeholder="sales@mringin.id"
+                    placeholderTextColor={C.muted}
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
                     editable={!loading}
                   />
                 </View>
-              )}
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>ALAMAT EMAIL</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="nama@email.com"
-                  placeholderTextColor={AppTheme.colors.textMuted}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!loading}
-                />
               </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>KATA SANDI</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Minimal 6 karakter"
-                  placeholderTextColor={AppTheme.colors.textMuted}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  editable={!loading}
-                />
+              <View style={s.fieldGroup}>
+                <Text style={s.label}>Kata Sandi</Text>
+                <View style={s.inputShell}>
+                  <View style={[s.inputBadge, { backgroundColor: C.warningBg }]}>
+                    <AppIcon name="lock" size={16} color={C.onWarning} />
+                  </View>
+                  <TextInput
+                    style={s.input}
+                    placeholder="Minimal 6 karakter"
+                    placeholderTextColor={C.muted}
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    editable={!loading}
+                  />
+                  <Pressable onPress={() => setShowPassword((prev) => !prev)} style={s.eyeBtn}>
+                    <AppIcon name={showPassword ? "eye-off" : "eye"} size={18} color={C.muted} />
+                  </Pressable>
+                </View>
               </View>
+            </View>
 
-              {/* Submit Button with Interactive Feedback */}
+            <View style={s.footerArea}>
               <Pressable
-                style={({ pressed }) => [
-                  styles.submitBtn,
-                  loading && styles.submitBtnDisabled,
-                  pressed && !loading && styles.submitBtnPressed,
-                ]}
                 onPress={handleAuth}
                 disabled={loading}
+                style={({ pressed }) => [
+                  s.submitBtn,
+                  loading && { opacity: 0.65 },
+                  pressed && !loading && { opacity: 0.88 },
+                ]}
               >
                 {loading ? (
-                  <View style={styles.loadingRow}>
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                    <Text style={styles.submitBtnText}>
-                      {isRegistering ? "Mendaftarkan..." : "Memverifikasi..."}
-                    </Text>
-                  </View>
+                  <ActivityIndicator color={C.onPrimary} />
                 ) : (
-                  <Text style={styles.submitBtnText}>
-                    {isRegistering ? "Daftar Sebagai Pelanggan" : "Otentikasi & Masuk"}
+                  <Text style={s.submitText}>
+                    {isRegistering ? "Daftar Akun Sales" : "Masuk"}
                   </Text>
                 )}
               </Pressable>
-            </View>
-
-            {/* Footer Security Badge */}
-            <View style={styles.securityBadge}>
-              <Text style={styles.securityText}>
-                🔐 Sesi terenkripsi hardware via <Text style={{ fontWeight: "700" }}>Expo SecureStore</Text> & Supabase Auth
+              <Text style={s.helperText}>
+                Lupa kata sandi? Hubungi Owner gudang.
               </Text>
             </View>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SheetBody>
+    </ScreenFrame>
   );
 }
 
-const styles = StyleSheet.create({
-  pageWrapper: {
-    flex: 1,
-    backgroundColor: "#1F150E",
+const s = StyleSheet.create({
+  topBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingTop: process.env.EXPO_OS === "ios" ? 56 : 28,
+    paddingBottom: 28,
+    paddingHorizontal: 20,
+    backgroundColor: C.primary,
+  },
+  logoCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    justifyContent: "center",
     alignItems: "center",
   },
-  mobileFrame: {
-    width: "100%",
-    maxWidth: 480,
-    flex: 1,
-    backgroundColor: AppTheme.colors.bg,
-    ...Platform.select({
-      web: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.35,
-        shadowRadius: 24,
-      },
-      default: {},
-    }),
+  appTitle: {
+    color: C.onPrimary,
+    fontSize: 21,
+    fontFamily: FontFamily.headingExtraBold,
   },
-  keyboardView: {
-    flex: 1,
+  appSubtitle: {
+    color: "rgba(255,255,255,0.84)",
+    fontSize: 13,
+    fontFamily: FontFamily.bodyRegular,
+    marginTop: 2,
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: "center",
-    padding: 24,
-  },
-  containerBox: {
-    maxWidth: 420,
-    width: "100%",
-    alignSelf: "center",
-  },
-  header: {
-    alignItems: "center",
-    marginBottom: 24,
-  },
-  brandIconCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    overflow: "hidden",
-    borderWidth: 2,
-    borderColor: "#D97706",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 12,
-    ...AppTheme.shadows.md,
-  },
-  brandLogoImg: {
-    width: "100%",
-    height: "100%",
-  },
-  brandTitle: {
-    fontSize: 24,
-    fontWeight: "900",
-    color: AppTheme.colors.primary,
-    letterSpacing: 1.5,
-  },
-  brandTagline: {
-    fontSize: 13,
-    color: AppTheme.colors.textSecondary,
-    marginTop: 4,
+    justifyContent: "space-between",
+    padding: 18,
+    paddingBottom: 30,
   },
   card: {
-    backgroundColor: AppTheme.colors.surface,
-    borderRadius: AppTheme.radius.xl,
-    padding: 24,
+    backgroundColor: C.card,
+    borderRadius: 22,
+    padding: 20,
     borderWidth: 1,
-    borderColor: AppTheme.colors.border,
-    ...AppTheme.shadows.lg,
-    gap: 16,
+    borderColor: C.outline,
+    gap: 14,
   },
-  tabContainer: {
+  tabRow: {
     flexDirection: "row",
-    backgroundColor: AppTheme.colors.bgSubtle,
-    borderRadius: AppTheme.radius.md,
+    backgroundColor: C.surface,
+    borderRadius: 9999,
     padding: 4,
-    marginBottom: 4,
   },
-  tabButton: {
+  tabBtn: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 9,
+    borderRadius: 9999,
     alignItems: "center",
-    borderRadius: AppTheme.radius.sm,
   },
-  tabButtonActive: {
-    backgroundColor: AppTheme.colors.surface,
-    ...AppTheme.shadows.sm,
+  tabBtnActive: {
+    backgroundColor: C.primary,
   },
   tabText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: AppTheme.colors.textSecondary,
+    fontSize: 13,
+    fontFamily: FontFamily.headingSemiBold,
+    color: C.muted,
   },
   tabTextActive: {
-    color: AppTheme.colors.primary,
-    fontWeight: "800",
+    color: C.onPrimary,
+    fontFamily: FontFamily.headingBold,
+  },
+  cardTitle: {
+    fontSize: 19,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  cardSub: {
+    fontSize: 13,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+    lineHeight: 19,
+    marginTop: -6,
   },
   errorBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: AppTheme.colors.dangerBg,
-    borderWidth: 1,
-    borderColor: AppTheme.colors.dangerBorder,
-    borderRadius: AppTheme.radius.sm,
-    padding: 12,
     gap: 8,
-  },
-  errorIcon: {
-    fontSize: 16,
+    backgroundColor: C.errorBg,
+    borderRadius: 12,
+    padding: 12,
   },
   errorText: {
     flex: 1,
+    color: C.error,
     fontSize: 13,
-    color: AppTheme.colors.danger,
-    fontWeight: "600",
-    lineHeight: 18,
+    fontFamily: FontFamily.bodySemiBold,
   },
-  inputGroup: {
+  fieldGroup: {
     gap: 6,
   },
-  inputLabel: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: AppTheme.colors.textSecondary,
-    letterSpacing: 0.8,
+  label: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
   },
-  input: {
-    borderWidth: 1.5,
-    borderColor: AppTheme.colors.border,
-    borderRadius: AppTheme.radius.md,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    fontSize: 15,
-    color: AppTheme.colors.textPrimary,
-    backgroundColor: AppTheme.colors.surfaceAlt,
-  },
-  submitBtn: {
-    backgroundColor: AppTheme.colors.primary,
-    paddingVertical: 15,
-    borderRadius: AppTheme.radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 6,
-    ...AppTheme.shadows.md,
-  },
-  submitBtnPressed: {
-    backgroundColor: AppTheme.colors.primaryLight,
-    transform: [{ scale: 0.98 }],
-  },
-  submitBtnDisabled: {
-    opacity: 0.7,
-  },
-  submitBtnText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "800",
-    letterSpacing: 0.3,
-  },
-  loadingRow: {
+  inputShell: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    backgroundColor: C.surface,
+    borderRadius: 9999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 10,
   },
-  securityBadge: {
-    marginTop: 20,
+  inputBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: C.primaryContainer,
+    justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 12,
   },
-  securityText: {
-    fontSize: 11,
-    color: AppTheme.colors.textMuted,
+  input: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.onSurface,
+    paddingVertical: 8,
+  },
+  eyeBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  footerArea: {
+    marginTop: 28,
+    gap: 12,
+  },
+  submitBtn: {
+    backgroundColor: C.primary,
+    borderRadius: 9999,
+    paddingVertical: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  submitText: {
+    color: C.onPrimary,
+    fontSize: 15,
+    fontFamily: FontFamily.headingBold,
+  },
+  helperText: {
     textAlign: "center",
-    lineHeight: 16,
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
   },
 });

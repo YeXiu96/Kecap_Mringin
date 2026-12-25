@@ -133,15 +133,20 @@ async function runSyncCycle(userId: string): Promise<SyncResult> {
   if (error) return "offline";
   if (data.session?.user.id !== userId) return "signed-out";
 
-  // 1) Upload antrean foto terlebih dahulu
+  // 1) Upload antrean foto terlebih dahulu; pisahkan error jaringan vs file hilang agar tidak head-of-line blocking
   const pendingMedia = await readPendingMedia(userId);
   for (const media of pendingMedia) {
     try {
       await uploadPhotoToStorage(media.localUri, media.folder, media.id);
       await markMediaState(media.id, "uploaded");
-    } catch (err) {
-      console.warn("Upload foto tertunda:", err);
-      return "offline";
+    } catch (err: any) {
+      const msg = String(err?.message ?? err ?? "");
+      if (isTemporaryNetworkError(msg)) {
+        console.warn("Upload foto tertunda:", err);
+        return "offline";
+      }
+      console.warn(`Foto ${media.id} gagal permanen (dilewati agar tidak memblokir outbox):`, msg);
+      await markMediaState(media.id, "failed");
     }
   }
 
@@ -149,11 +154,11 @@ async function runSyncCycle(userId: string): Promise<SyncResult> {
   const pendingOutbox = (await readOutbox(userId)).filter((e) => e.state === "pending");
   for (const entry of pendingOutbox) {
     const outcome = await dispatchOutboxEntry(entry);
-    if (outcome === "retry") return "offline";
-    if (outcome === "done") {
+    if (outcome.status === "retry") return "offline";
+    if (outcome.status === "done") {
       await removeOutboxEntry(entry.seq);
     } else {
-      await markOutboxState(entry.seq, "failed", "Ditolak oleh server");
+      await markOutboxState(entry.seq, "failed", outcome.message || "Ditolak oleh server");
     }
     await notifySyncStatus(userId);
   }
@@ -172,9 +177,17 @@ function isTemporaryNetworkError(message: string): boolean {
   );
 }
 
-async function dispatchOutboxEntry(entry: OutboxRecord): Promise<"done" | "retry" | "rejected"> {
+async function dispatchOutboxEntry(
+  entry: OutboxRecord
+): Promise<{ status: "done" | "retry" | "rejected"; message?: string }> {
   let rpcName = "";
   switch (entry.opKind) {
+    case "SALES_PICKUP":
+      rpcName = "sales_pickup_stock";
+      break;
+    case "SALES_RETURN_WAREHOUSE":
+      rpcName = "sales_return_to_warehouse";
+      break;
     case "CREATE_NOTE":
       rpcName = "create_distribution_note";
       break;
@@ -193,8 +206,9 @@ async function dispatchOutboxEntry(entry: OutboxRecord): Promise<"done" | "retry
   }
 
   const { error } = await supabase.rpc(rpcName, entry.payload);
-  if (!error) return "done";
-  if (isTemporaryNetworkError(error.message || "")) return "retry";
-  console.warn(`Outbox ${entry.opKind} ditolak:`, error.message);
-  return "rejected";
+  if (!error) return { status: "done" };
+  const errMsg = error.message || "Ditolak oleh server";
+  if (isTemporaryNetworkError(errMsg)) return { status: "retry", message: errMsg };
+  console.warn(`Outbox ${entry.opKind} ditolak:`, errMsg);
+  return { status: "rejected", message: errMsg };
 }

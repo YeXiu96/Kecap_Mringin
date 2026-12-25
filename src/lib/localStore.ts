@@ -6,6 +6,8 @@ export type QueueState = "pending" | "failed";
 export type MediaQueueState = "pending" | "uploaded" | "failed";
 
 export type OutboxOpKind =
+  | "SALES_PICKUP"
+  | "SALES_RETURN_WAREHOUSE"
   | "CREATE_NOTE"
   | "RECORD_PAYMENT"
   | "WITHDRAW_CONSIGNMENT"

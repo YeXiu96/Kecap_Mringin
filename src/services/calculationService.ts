@@ -65,13 +65,29 @@ export function applyWarehouseToSales(
   salesGoodQty: number,
   qty: number
 ): { warehouseStock: number; salesGoodQty: number } {
-  if (qty <= 0) throw new Error("Jumlah serah terima minimal 1 botol.");
+  if (qty <= 0) throw new Error("Jumlah pengambilan minimal 1 botol.");
   if (warehouseStock < qty) {
     throw new Error(`Stok gudang tidak mencukupi (tersedia ${warehouseStock}, diminta ${qty}).`);
   }
   return {
     warehouseStock: warehouseStock - qty,
     salesGoodQty: salesGoodQty + qty,
+  };
+}
+
+/** Mutasi stok Sales -> Gudang saat sales mengembalikan sisa barang (pure & immutable). */
+export function applySalesReturnToWarehouse(
+  warehouseStock: number,
+  salesGoodQty: number,
+  qty: number
+): { warehouseStock: number; salesGoodQty: number } {
+  if (qty <= 0) throw new Error("Jumlah pengembalian minimal 1 botol.");
+  if (salesGoodQty < qty) {
+    throw new Error(`Stok bawaan sales tidak mencukupi (tersedia ${salesGoodQty}, diminta ${qty}).`);
+  }
+  return {
+    warehouseStock: warehouseStock + qty,
+    salesGoodQty: salesGoodQty - qty,
   };
 }
 
@@ -264,18 +280,23 @@ export function calculateExpectedSettlement(
 }
 
 /**
- * Rumus rekonsiliasi barang saat setoran (Bagian 6 dokumen alur bisnis):
- * diambil + ditarik dari toko = diserahkan ke toko + sisa layak jual + rusak
+ * Rumus rekonsiliasi barang saat setoran (Bagian 6 ALUR_TERBARU.md):
+ * diambil + ditarik dari toko = diserahkan ke toko + dikembalikan ke gudang + sisa layak jual + rusak
  */
 export function reconcileStockFormula(input: {
   takenFromWarehouse: number;
   withdrawnFromStore: number;
   deliveredToStore: number;
+  returnedToWarehouse?: number;
   remainingGood: number;
   damaged: number;
 }): { leftSide: number; rightSide: number; isBalanced: boolean; diff: number } {
   const leftSide = input.takenFromWarehouse + input.withdrawnFromStore;
-  const rightSide = input.deliveredToStore + input.remainingGood + input.damaged;
+  const rightSide =
+    input.deliveredToStore +
+    (input.returnedToWarehouse ?? 0) +
+    input.remainingGood +
+    input.damaged;
   return {
     leftSide,
     rightSide,

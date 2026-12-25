@@ -56,14 +56,15 @@ const baseItem = {
   storePriceSnapshot: 9500,
 };
 
-test("Pembayaran bertahap Titip Jual (15 -> bayar 10 -> sisa 5 RED -> bayar 5 -> WHITE/COMPLETED)", () => {
+test("Pembayaran bertahap Titip Jual (15 -> bayar 10 -> sisa 5 WHITE/ACTIVE -> bayar 5 -> WHITE/COMPLETED)", () => {
   const step1 = calc.applyConsignmentPayment(baseItem, 10, "sales-1", "pay-1", "2026-01-01");
   assert.equal(step1.payment.amountReceived, 95000);
   assert.equal(step1.payment.factoryAmount, 80000);
   assert.equal(step1.payment.salesAmount, 15000);
   assert.equal(step1.payment.settlementId, null);
   assert.equal(rules.calculateRemainingConsignment(step1.item), 5);
-  assert.equal(rules.deriveNoteColorStatus("CONSIGNMENT", [step1.item]), "RED");
+  assert.equal(rules.deriveNoteColorStatus("CONSIGNMENT", [step1.item]), "WHITE");
+  assert.equal(rules.deriveNoteLifecycleStatus("ACTIVE", "CONSIGNMENT", [step1.item]), "ACTIVE");
 
   const step2 = calc.applyConsignmentPayment(step1.item, 5, "sales-2", "pay-2", "2026-01-02");
   assert.equal(rules.calculateRemainingConsignment(step2.item), 0);

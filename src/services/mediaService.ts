@@ -4,6 +4,7 @@ import { supabase } from "@/lib/supabase";
 
 const MAX_IMAGE_WIDTH = 1280;
 const JPEG_QUALITY = 0.7;
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
 export async function pickCompressedPhoto(useCamera: boolean): Promise<string | null> {
   if (useCamera) {
@@ -42,13 +43,41 @@ export async function uploadPhotoToStorage(
   recordId: string
 ): Promise<string> {
   const response = await fetch(localUri);
-  const blob = await response.blob();
+  const body =
+    typeof response.arrayBuffer === "function"
+      ? await response.arrayBuffer()
+      : await response.blob();
   const path = `${folder}/${recordId}.jpg`;
 
   const { error } = await supabase.storage
     .from("mringin-media")
-    .upload(path, blob, { contentType: "image/jpeg", upsert: true });
+    .upload(path, body, { contentType: "image/jpeg", upsert: true });
 
   if (error) throw new Error(error.message);
+  signedUrlCache.delete(path);
   return path;
+}
+
+export async function getSignedPhotoUrl(
+  photoPath: string,
+  expiresInSeconds = 3600
+): Promise<string | null> {
+  if (!photoPath) return null;
+  const cached = signedUrlCache.get(photoPath);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return cached.url;
+  }
+  const { data, error } = await supabase.storage
+    .from("mringin-media")
+    .createSignedUrl(photoPath, expiresInSeconds);
+
+  if (error || !data?.signedUrl) {
+    console.warn("Gagal membuat signed URL foto:", error?.message);
+    return null;
+  }
+  signedUrlCache.set(photoPath, {
+    url: data.signedUrl,
+    expiresAt: Date.now() + expiresInSeconds * 1000,
+  });
+  return data.signedUrl;
 }

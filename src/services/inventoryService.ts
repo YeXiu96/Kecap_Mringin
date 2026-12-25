@@ -1,13 +1,18 @@
+import * as Crypto from "expo-crypto";
+import { readCache, writeCache } from "@/lib/localStore";
 import { supabase } from "@/lib/supabase";
-import { Profile, Product, SalesInventory, Store } from "@/types/domain";
+import { queueOfflineOperation } from "@/services/syncService";
+import { Profile, Product, SalesInventory, StockMovement, Store } from "@/types/domain";
 
 const productListeners = new Set<(products: readonly Product[]) => void>();
 const inventoryListeners = new Set<(items: readonly SalesInventory[]) => void>();
 const storeListeners = new Set<(stores: readonly Store[]) => void>();
+const movementListeners = new Set<(items: readonly StockMovement[]) => void>();
 
 let productsCache: readonly Product[] = [];
 let inventoryCache: readonly SalesInventory[] = [];
 let storesCache: readonly Store[] = [];
+let movementsCache: readonly StockMovement[] = [];
 
 export function subscribeProducts(listener: (products: readonly Product[]) => void): () => void {
   productListeners.add(listener);
@@ -30,6 +35,13 @@ export function subscribeStores(listener: (stores: readonly Store[]) => void): (
   };
 }
 
+export function subscribeStockMovements(listener: (items: readonly StockMovement[]) => void): () => void {
+  movementListeners.add(listener);
+  return () => {
+    movementListeners.delete(listener);
+  };
+}
+
 export function getCachedProducts(): Product[] {
   return productsCache.map((p) => ({ ...p }));
 }
@@ -42,27 +54,38 @@ export function getCachedStores(): Store[] {
   return storesCache.map((s) => ({ ...s }));
 }
 
-export async function fetchProducts(): Promise<Product[]> {
-  const { data, error } = await supabase
-    .from("products")
-    .select("*")
-    .eq("is_active", true)
-    .order("name", { ascending: true });
+export function getCachedStockMovements(): StockMovement[] {
+  return movementsCache.map((m) => ({ ...m }));
+}
 
-  if (error) throw new Error(error.message);
-  productsCache = (data ?? []).map((row) => ({
-    id: row.id,
-    name: row.name,
-    variant: row.variant,
-    sizeMl: row.size_ml,
-    warehouseStock: row.warehouse_stock,
-    factoryPrice: row.factory_price,
-    salesMargin: row.sales_margin,
-    storePrice: row.store_price,
-    retailPrice: row.retail_price,
-    isActive: row.is_active,
-    updatedAt: row.updated_at,
-  }));
+export async function fetchProducts(): Promise<Product[]> {
+  try {
+    const { data, error } = await supabase
+      .from("products")
+      .select("*")
+      .eq("is_active", true)
+      .order("name", { ascending: true });
+
+    if (error) throw new Error(error.message);
+    productsCache = (data ?? []).map((row) => ({
+      id: row.id,
+      name: row.name,
+      variant: row.variant,
+      sizeMl: row.size_ml,
+      warehouseStock: row.warehouse_stock,
+      factoryPrice: row.factory_price,
+      salesMargin: row.sales_margin,
+      storePrice: row.store_price,
+      retailPrice: row.retail_price,
+      isActive: row.is_active,
+      updatedAt: row.updated_at,
+    }));
+    void writeCache("shared", "products", productsCache).catch(() => {});
+  } catch (err) {
+    const cached = await readCache<Product[]>("shared", "products").catch(() => null);
+    if (!cached) throw err;
+    productsCache = cached;
+  }
   const snapshot = getCachedProducts();
   productListeners.forEach((fn) => fn(snapshot));
   return snapshot;
@@ -101,19 +124,27 @@ export async function upsertProduct(input: {
 }
 
 export async function fetchSalesInventory(salesId?: string): Promise<SalesInventory[]> {
-  let query = supabase.from("sales_inventory").select("*");
-  if (salesId) query = query.eq("sales_id", salesId);
+  const cacheOwner = salesId ?? "all";
+  try {
+    let query = supabase.from("sales_inventory").select("*");
+    if (salesId) query = query.eq("sales_id", salesId);
 
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
 
-  inventoryCache = (data ?? []).map((row) => ({
-    salesId: row.sales_id,
-    productId: row.product_id,
-    goodQty: row.good_qty,
-    damagedQty: row.damaged_qty,
-    updatedAt: row.updated_at,
-  }));
+    inventoryCache = (data ?? []).map((row) => ({
+      salesId: row.sales_id,
+      productId: row.product_id,
+      goodQty: row.good_qty,
+      damagedQty: row.damaged_qty,
+      updatedAt: row.updated_at,
+    }));
+    void writeCache(cacheOwner, "sales_inventory", inventoryCache).catch(() => {});
+  } catch (err) {
+    const cached = await readCache<SalesInventory[]>(cacheOwner, "sales_inventory").catch(() => null);
+    if (!cached) throw err;
+    inventoryCache = cached;
+  }
   const snapshot = getCachedSalesInventory();
   inventoryListeners.forEach((fn) => fn(snapshot));
   return snapshot;
@@ -158,21 +189,138 @@ export async function transferWarehouseToSales(
   await Promise.all([fetchProducts(), fetchSalesInventory()]);
 }
 
-export async function fetchStores(): Promise<Store[]> {
-  const { data, error } = await supabase
-    .from("stores")
-    .select("*")
-    .order("name", { ascending: true });
+export async function salesPickupStock(input: {
+  productId: string;
+  qty: number;
+  salesId: string;
+}): Promise<{ id: string; queued: boolean }> {
+  const movementId = Crypto.randomUUID();
+  const rpcPayload = {
+    p_movement_id: movementId,
+    p_product_id: input.productId,
+    p_qty: input.qty,
+  };
+  try {
+    const { error } = await supabase.rpc("sales_pickup_stock", rpcPayload);
+    if (error) throw new Error(error.message);
+    await Promise.all([fetchProducts(), fetchSalesInventory(input.salesId), fetchStockMovements({ salesId: input.salesId })]);
+    return { id: movementId, queued: false };
+  } catch (err: any) {
+    if (/network|fetch|timeout|abort/i.test(err?.message || "")) {
+      await queueOfflineOperation({
+        userId: input.salesId,
+        opKind: "SALES_PICKUP",
+        entityId: movementId,
+        payload: rpcPayload,
+      });
+      return { id: movementId, queued: true };
+    }
+    throw err;
+  }
+}
 
+export async function salesReturnToWarehouse(input: {
+  productId: string;
+  qty: number;
+  salesId: string;
+}): Promise<{ id: string; queued: boolean }> {
+  const movementId = Crypto.randomUUID();
+  const rpcPayload = {
+    p_movement_id: movementId,
+    p_product_id: input.productId,
+    p_qty: input.qty,
+  };
+  try {
+    const { error } = await supabase.rpc("sales_return_to_warehouse", rpcPayload);
+    if (error) throw new Error(error.message);
+    await Promise.all([fetchProducts(), fetchSalesInventory(input.salesId), fetchStockMovements({ salesId: input.salesId })]);
+    return { id: movementId, queued: false };
+  } catch (err: any) {
+    if (/network|fetch|timeout|abort/i.test(err?.message || "")) {
+      await queueOfflineOperation({
+        userId: input.salesId,
+        opKind: "SALES_RETURN_WAREHOUSE",
+        entityId: movementId,
+        payload: rpcPayload,
+      });
+      return { id: movementId, queued: true };
+    }
+    throw err;
+  }
+}
+
+export async function cancelStockMovementSameDay(
+  movementId: string,
+  reason = "Salah input",
+  salesId?: string
+): Promise<void> {
+  const { error } = await supabase.rpc("cancel_stock_movement_same_day", {
+    p_movement_id: movementId,
+    p_reason: reason,
+  });
   if (error) throw new Error(error.message);
-  storesCache = (data ?? []).map((row) => ({
+  await Promise.all([fetchProducts(), fetchSalesInventory(salesId), fetchStockMovements({ salesId })]);
+}
+
+export async function fetchStockMovements(filter?: {
+  salesId?: string;
+  limit?: number;
+}): Promise<StockMovement[]> {
+  let query = supabase
+    .from("stock_movements")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(filter?.limit ?? 200);
+
+  if (filter?.salesId) {
+    query = query.eq("sales_id", filter.salesId);
+  }
+
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+
+  movementsCache = (data ?? []).map((row) => ({
     id: row.id,
-    name: row.name,
-    address: row.address,
-    phone: row.phone,
+    productId: row.product_id,
+    salesId: row.sales_id ?? undefined,
+    storeId: row.store_id ?? undefined,
+    noteId: row.note_id ?? undefined,
+    movementType: row.movement_type,
+    qty: row.qty,
+    cancelledAt: row.cancelled_at ?? undefined,
+    cancelledBy: row.cancelled_by ?? undefined,
+    cancelReason: row.cancel_reason ?? undefined,
     createdBy: row.created_by,
     createdAt: row.created_at,
   }));
+
+  const snapshot = getCachedStockMovements();
+  movementListeners.forEach((fn) => fn(snapshot));
+  return snapshot;
+}
+
+export async function fetchStores(): Promise<Store[]> {
+  try {
+    const { data, error } = await supabase
+      .from("stores")
+      .select("*")
+      .order("name", { ascending: true });
+
+    if (error) throw new Error(error.message);
+    storesCache = (data ?? []).map((row) => ({
+      id: row.id,
+      name: row.name,
+      address: row.address,
+      phone: row.phone,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    }));
+    void writeCache("shared", "stores", storesCache).catch(() => {});
+  } catch (err) {
+    const cached = await readCache<Store[]>("shared", "stores").catch(() => null);
+    if (!cached) throw err;
+    storesCache = cached;
+  }
   const snapshot = getCachedStores();
   storeListeners.forEach((fn) => fn(snapshot));
   return snapshot;

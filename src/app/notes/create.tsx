@@ -2,61 +2,65 @@ import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import { router, useFocusEffect } from "expo-router";
-import { AppTheme } from "@/constants/appTheme";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { AppIcon } from "@/components/app-icon";
+import { BlueHeader, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
+import { FontFamily, formatRupiah, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
-import { calculateNoteTotals } from "@/services/calculationService";
-import {
-  createStore,
-  fetchProducts,
-  fetchSalesInventory,
-  fetchStores,
-} from "@/services/inventoryService";
+import { fetchProducts, fetchSalesInventory, fetchStores } from "@/services/inventoryService";
 import { pickCompressedPhoto } from "@/services/mediaService";
 import { createDistributionNote } from "@/services/noteService";
 import { NoteType, Product, SalesInventory, Store } from "@/types/domain";
 
-export default function CreateNoteScreen() {
-  const { user } = useAuth();
+const C = WireframeTheme.colors;
+
+function showMsg(title: string, msg: string, onOk?: () => void) {
+  if (process.env.EXPO_OS === "web" && typeof window !== "undefined") {
+    window.alert(`${title}\n\n${msg}`);
+    onOk?.();
+  } else {
+    Alert.alert(title, msg, [{ text: "OK", onPress: onOk }]);
+  }
+}
+
+export default function CreateDistributionNoteScreen() {
+  const { profile } = useAuth();
+  const params = useLocalSearchParams<{ storeId?: string }>();
+
   const [stores, setStores] = useState<Store[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [inventory, setInventory] = useState<SalesInventory[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const [selectedStoreId, setSelectedStoreId] = useState("");
-  const [newStoreName, setNewStoreName] = useState("");
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(params.storeId ?? "");
   const [noteType, setNoteType] = useState<NoteType>("CONSIGNMENT");
-  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const userId = user?.id;
   const loadData = useCallback(async () => {
-    if (!userId) return;
+    if (!profile) return;
     try {
-      const [st, pr, inv] = await Promise.all([
+      const [stList, prods, inv] = await Promise.all([
         fetchStores(),
         fetchProducts(),
-        fetchSalesInventory(userId),
+        fetchSalesInventory(profile.id),
       ]);
-      setStores(st);
-      setProducts(pr);
+      setStores(stList);
+      setProducts(prods);
       setInventory(inv);
-      if (st.length > 0 && !selectedStoreId) setSelectedStoreId(st[0].id);
+      if (stList.length > 0) {
+        setSelectedStoreId((prev) => prev || params.storeId || stList[0].id);
+      }
     } catch (err: any) {
-      Alert.alert("Gagal Memuat", err.message);
-    } finally {
-      setLoading(false);
+      console.warn("Gagal memuat form distribusi:", err?.message);
     }
-  }, [userId, selectedStoreId]);
+  }, [params.storeId, profile]);
 
   useFocusEffect(
     useCallback(() => {
@@ -64,260 +68,456 @@ export default function CreateNoteScreen() {
     }, [loadData])
   );
 
-  const inventoryMap = useMemo(
-    () => new Map(inventory.map((i) => [i.productId, i.goodQty])),
-    [inventory]
-  );
+  const stockMap = useMemo(() => new Map(inventory.map((i) => [i.productId, i.goodQty])), [inventory]);
 
-  const previewTotals = useMemo(() => {
-    const items = products
-      .map((p) => ({
-        qtyInitial: quantities[p.id] ?? 0,
-        factoryPriceSnapshot: p.factoryPrice,
-        salesMarginSnapshot: p.salesMargin,
-        storePriceSnapshot: p.storePrice,
-      }))
-      .filter((i) => i.qtyInitial > 0);
-    return calculateNoteTotals(items);
-  }, [products, quantities]);
+  const selectedItems = useMemo(() => {
+    return products
+      .filter((p) => (qtyMap[p.id] ?? 0) > 0)
+      .map((p) => ({ product: p, qty: qtyMap[p.id] ?? 0 }));
+  }, [products, qtyMap]);
 
-  const handleAddStore = async () => {
-    if (!user?.id || !newStoreName.trim()) return;
-    try {
-      const created = await createStore({
-        name: newStoreName,
-        address: "",
-        phone: "",
-        createdBy: user.id,
-      });
-      setStores((prev) => [...prev, created]);
-      setSelectedStoreId(created.id);
-      setNewStoreName("");
-    } catch (err: any) {
-      Alert.alert("Gagal Tambah Toko", err.message);
-    }
+  const totals = useMemo(() => {
+    return selectedItems.reduce(
+      (acc, entry) => ({
+        qty: acc.qty + entry.qty,
+        storeBill: acc.storeBill + entry.qty * entry.product.storePrice,
+        factoryAmount: acc.factoryAmount + entry.qty * entry.product.factoryPrice,
+        salesAmount: acc.salesAmount + entry.qty * entry.product.salesMargin,
+      }),
+      { qty: 0, storeBill: 0, factoryAmount: 0, salesAmount: 0 }
+    );
+  }, [selectedItems]);
+
+  const adjustItem = (productId: string, delta: number, maxStock: number) => {
+    setQtyMap((prev) => {
+      const next = Math.max(0, Math.min(maxStock, (prev[productId] ?? 0) + delta));
+      return { ...prev, [productId]: next };
+    });
   };
 
-  const handlePickPhoto = async (useCamera: boolean) => {
+  const handlePhoto = async (useCamera: boolean) => {
     try {
       const uri = await pickCompressedPhoto(useCamera);
       if (uri) setPhotoUri(uri);
     } catch (err: any) {
-      Alert.alert("Foto Nota", err.message);
+      showMsg("Foto Nota", err?.message || "Gagal mengambil foto.");
     }
   };
 
   const handleSubmit = async () => {
+    if (!profile) return;
     if (!selectedStoreId) {
-      Alert.alert("Validasi", "Pilih toko tujuan terlebih dahulu.");
+      showMsg("Validasi", "Pilih toko tujuan terlebih dahulu.");
       return;
     }
-    const items = Object.entries(quantities)
-      .filter(([, qty]) => qty > 0)
-      .map(([productId, qty]) => ({ productId, qty }));
-
-    if (items.length === 0) {
-      Alert.alert("Validasi", "Isi jumlah botol minimal 1 produk.");
+    if (selectedItems.length === 0) {
+      showMsg("Validasi", "Tambahkan minimal 1 produk untuk didistribusikan.");
       return;
     }
 
     setSubmitting(true);
     try {
-      const result = await createDistributionNote({
+      const res = await createDistributionNote({
         storeId: selectedStoreId,
         noteType,
         localPhotoUri: photoUri ?? undefined,
-        items,
-        salesId: user?.id,
+        items: selectedItems.map((it) => ({ productId: it.product.id, qty: it.qty })),
+        salesId: profile.id,
       });
-      Alert.alert(
-        "Berhasil",
-        result.queued
-          ? "Sedang offline: nota dan foto disimpan di HP dan akan dikirim otomatis saat koneksi kembali."
-          : "Nota distribusi berhasil dicatat.",
-        [{ text: "OK", onPress: () => router.back() }]
+
+      showMsg(
+        res.queued ? "Disimpan Offline" : "Nota Berhasil Dibuat",
+        res.queued
+          ? "Nota dan foto tersimpan aman di antrean offline dan akan otomatis terkirim saat online."
+          : `Nota ${noteType === "UPFRONT" ? "Putih (Bayar di Awal)" : "Merah (Titip Jual)"} berhasil dicatat.`,
+        () => router.replace("/notes")
       );
     } catch (err: any) {
-      Alert.alert("Gagal Simpan Nota", err.message);
+      showMsg("Gagal Membuat Nota", err?.message || "Terjadi kesalahan.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (loading) {
-    return (
-      <View style={s.center}>
-        <ActivityIndicator size="large" color={AppTheme.colors.primary} />
-      </View>
-    );
-  }
-
   return (
-    <View style={s.container}>
-      <View style={s.header}>
-        <Pressable onPress={() => router.back()}>
-          <Text style={s.backText}>← Kembali</Text>
-        </Pressable>
-        <Text style={s.headerTitle}>Buat Nota Distribusi</Text>
-        <View style={{ width: 60 }} />
-      </View>
-
-      <FlatList
-        data={products}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={s.listContent}
-        ListHeaderComponent={
-          <View style={s.section}>
-            <Text style={s.sectionTitle}>1. Pilih Toko</Text>
-            <View style={s.pillWrap}>
-              {stores.map((st) => (
-                <Pressable
-                  key={st.id}
-                  style={[s.pill, selectedStoreId === st.id && s.pillActive]}
-                  onPress={() => setSelectedStoreId(st.id)}
-                >
-                  <Text style={[s.pillText, selectedStoreId === st.id && s.pillTextActive]}>
-                    {st.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={s.row}>
-              <TextInput
-                style={[s.input, { flex: 1 }]}
-                value={newStoreName}
-                onChangeText={setNewStoreName}
-                placeholder="Nama toko baru..."
-              />
-              <Pressable style={s.addBtn} onPress={handleAddStore}>
-                <Text style={s.addBtnText}>+ Toko</Text>
+    <ScreenFrame>
+      <BlueHeader
+        title="Distribusi ke Toko"
+        subtitle="Catat pengiriman kecap ke toko"
+        showBack
+      />
+      <SheetBody>
+        <ScrollView
+          contentContainerStyle={s.content}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* 1. Pilih Toko sesuai wireframes/Sales/distribusi_ke_toko */}
+          <View style={s.card}>
+            <View style={s.rowBetween}>
+              <View style={s.headerLeft}>
+                <View style={[s.circleIcon, { backgroundColor: C.primaryContainer }]}>
+                  <AppIcon name="store" size={18} color={C.primary} />
+                </View>
+                <Text style={s.sectionTitle}>Pilih Toko</Text>
+              </View>
+              <Pressable onPress={() => router.push("/sales/stores")}>
+                <Text style={s.linkText}>+ Kelola Toko</Text>
               </Pressable>
             </View>
-
-            <Text style={[s.sectionTitle, { marginTop: 10 }]}>2. Jenis Nota</Text>
-            <View style={s.row}>
-              <Pressable
-                style={[s.typeBtn, noteType === "UPFRONT" && s.typeActiveWhite]}
-                onPress={() => setNoteType("UPFRONT")}
-              >
-                <Text style={s.typeTitle}>Bayar di Awal (Putih)</Text>
-              </Pressable>
-              <Pressable
-                style={[s.typeBtn, noteType === "CONSIGNMENT" && s.typeActiveRed]}
-                onPress={() => setNoteType("CONSIGNMENT")}
-              >
-                <Text style={s.typeTitle}>Titip Jual (Merah)</Text>
-              </Pressable>
-            </View>
-
-            <Text style={[s.sectionTitle, { marginTop: 10 }]}>3. Foto Nota Kertas</Text>
-            <View style={s.row}>
-              <Pressable style={s.photoBtn} onPress={() => handlePickPhoto(true)}>
-                <Text style={s.photoBtnText}>📷 Kamera</Text>
-              </Pressable>
-              <Pressable style={s.photoBtn} onPress={() => handlePickPhoto(false)}>
-                <Text style={s.photoBtnText}>🖼️ Galeri</Text>
-              </Pressable>
-            </View>
-            {photoUri && (
-              <Image source={{ uri: photoUri }} style={s.previewImg} contentFit="cover" />
-            )}
-
-            <Text style={[s.sectionTitle, { marginTop: 10 }]}>4. Produk dari Stok Bawaan</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipsRow}>
+              {stores.map((st) => {
+                const active = st.id === selectedStoreId;
+                return (
+                  <Pressable
+                    key={st.id}
+                    onPress={() => setSelectedStoreId(st.id)}
+                    style={[s.storeChip, active && s.storeChipActive]}
+                  >
+                    <Text style={[s.storeChipText, active && s.storeChipTextActive]}>{st.name}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
-        }
-        renderItem={({ item }) => {
-          const available = inventoryMap.get(item.id) ?? 0;
-          const qty = quantities[item.id] ?? 0;
-          return (
-            <View style={s.card}>
+
+          {/* 2. Cara Bayar segmented pill */}
+          <View style={{ gap: 8 }}>
+            <Text style={s.sectionTitle}>Cara Bayar</Text>
+            <View style={s.segmentedBar}>
+              <Pressable
+                onPress={() => setNoteType("UPFRONT")}
+                style={[s.segBtn, noteType === "UPFRONT" && s.segBtnActive]}
+              >
+                <Text style={[s.segText, noteType === "UPFRONT" && s.segTextActive]}>
+                  Bayar di Awal
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setNoteType("CONSIGNMENT")}
+                style={[s.segBtn, noteType === "CONSIGNMENT" && s.segBtnActive]}
+              >
+                <Text style={[s.segText, noteType === "CONSIGNMENT" && s.segTextActive]}>
+                  Titip Jual
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* 3. Jumlah Botol per Produk */}
+          <View style={s.card}>
+            <View style={s.rowBetween}>
+              <View style={s.headerLeft}>
+                <View style={[s.circleIcon, { backgroundColor: C.warningBg }]}>
+                  <AppIcon name="inventory" size={18} color={C.onWarning} />
+                </View>
+                <Text style={s.sectionTitle}>Jumlah Botol</Text>
+              </View>
+              <Pressable onPress={() => router.push("/sales/pickup")}>
+                <Text style={s.linkText}>Ambil stok</Text>
+              </Pressable>
+            </View>
+            {products.length === 0 ? (
+              <Text style={s.meta}>
+                Belum ada produk aktif di gudang. Minta Owner menambahkan produk di menu Stok.
+              </Text>
+            ) : (
+              products.map((prod) => {
+                const available = stockMap.get(prod.id) ?? 0;
+                const qty = qtyMap[prod.id] ?? 0;
+                return (
+                  <View key={prod.id} style={s.itemRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.prodName}>{prod.name}</Text>
+                      <Text style={s.meta}>
+                        {formatRupiah(prod.storePrice)} / btl • Stok Anda: {available} btl
+                      </Text>
+                    </View>
+                    <View style={s.stepper}>
+                      <Pressable onPress={() => adjustItem(prod.id, -1, available)} style={s.stepBtn}>
+                        <Text style={s.stepBtnText}>−</Text>
+                      </Pressable>
+                      <Text style={s.stepQty}>{qty}</Text>
+                      <Pressable onPress={() => adjustItem(prod.id, 1, available)} style={s.stepBtn}>
+                        <Text style={s.stepBtnText}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
+
+          {/* 4. Foto Nota */}
+          <View style={s.card}>
+            <View style={s.headerLeft}>
+              <View style={[s.circleIcon, { backgroundColor: C.primaryContainer }]}>
+                <AppIcon name="camera" size={18} color={C.primary} />
+              </View>
               <View style={{ flex: 1 }}>
-                <Text style={s.cardTitle}>{item.name}</Text>
-                <Text style={s.cardSub}>
-                  Stok bawaan: {available} btl • Harga toko: Rp{item.storePrice.toLocaleString("id-ID")}
+                <Text style={s.sectionTitle}>Ketuk untuk foto nota</Text>
+                <Text style={s.meta}>Pastikan nama toko &amp; jumlah botol terlihat jelas</Text>
+              </View>
+            </View>
+            <View style={s.photoBtnRow}>
+              <Pressable onPress={() => void handlePhoto(true)} style={s.photoBtn}>
+                <AppIcon name="camera" size={16} color={C.primary} />
+                <Text style={s.photoBtnText}>Kamera</Text>
+              </Pressable>
+              <Pressable onPress={() => void handlePhoto(false)} style={s.photoBtn}>
+                <AppIcon name="photo" size={16} color={C.primary} />
+                <Text style={s.photoBtnText}>Galeri</Text>
+              </Pressable>
+            </View>
+            {photoUri ? (
+              <Image source={{ uri: photoUri }} style={s.photoPreview} contentFit="cover" />
+            ) : null}
+          </View>
+
+          {/* 5. Kartu Biru Total Tagihan Toko */}
+          <View style={s.heroBlueCard}>
+            <View style={s.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.heroLabel}>Total Tagihan Toko ({totals.qty} botol)</Text>
+                <Text style={s.heroValue}>{formatRupiah(totals.storeBill)}</Text>
+                <Text style={s.heroSub}>
+                  Setoran owner {formatRupiah(totals.factoryAmount)} • Sales {formatRupiah(totals.salesAmount)}
                 </Text>
               </View>
-              <View style={s.qtyControls}>
-                <Pressable
-                  style={s.qtyBtn}
-                  onPress={() => setQuantities((p) => ({ ...p, [item.id]: Math.max(0, qty - 1) }))}
-                >
-                  <Text style={s.qtyBtnText}>-</Text>
-                </Pressable>
-                <Text style={s.qtyValue}>{qty}</Text>
-                <Pressable
-                  style={s.qtyBtn}
-                  onPress={() => setQuantities((p) => ({ ...p, [item.id]: Math.min(available, qty + 1) }))}
-                >
-                  <Text style={s.qtyBtnText}>+</Text>
-                </Pressable>
+              <View style={s.heroBottleTile}>
+                <AppIcon name="bottle" size={26} color={C.primary} />
               </View>
             </View>
-          );
-        }}
-        ListFooterComponent={
-          <View style={s.summaryBox}>
-            <Text style={s.summaryLine}>Total Botol: {previewTotals.totalQty} btl</Text>
-            <Text style={s.summaryLine}>Tagihan Toko: Rp{previewTotals.totalStoreBill.toLocaleString("id-ID")}</Text>
-            <Text style={s.summaryLine}>Setoran Owner: Rp{previewTotals.totalFactoryAmount.toLocaleString("id-ID")}</Text>
-            <Text style={s.summaryLine}>Bagian Sales: Rp{previewTotals.totalSalesAmount.toLocaleString("id-ID")}</Text>
-            <Pressable style={s.submitBtn} onPress={handleSubmit} disabled={submitting}>
-              <Text style={s.submitText}>{submitting ? "Menyimpan..." : "Simpan Nota Distribusi"}</Text>
-            </Pressable>
           </View>
-        }
-      />
-    </View>
+
+          <Pressable
+            onPress={() => void handleSubmit()}
+            disabled={submitting || selectedItems.length === 0}
+            style={[s.submitBtn, (submitting || selectedItems.length === 0) && { opacity: 0.5 }]}
+          >
+            {submitting ? (
+              <ActivityIndicator color={C.onPrimary} />
+            ) : (
+              <Text style={s.submitText}>
+                Simpan Nota {noteType === "UPFRONT" ? "Putih" : "Merah"} ({totals.qty} botol)
+              </Text>
+            )}
+          </Pressable>
+        </ScrollView>
+      </SheetBody>
+    </ScreenFrame>
   );
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F8F6F1" },
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  header: {
+  content: {
+    padding: 16,
+    paddingBottom: 36,
+    gap: 14,
+  },
+  card: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 10,
+  },
+  rowBetween: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  headerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+  },
+  circleIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  linkText: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+  },
+  chipsRow: {
+    gap: 8,
+  },
+  storeChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 9999,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  storeChipActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  storeChipText: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingSemiBold,
+    color: C.onSurface,
+  },
+  storeChipTextActive: {
+    color: C.onPrimary,
+  },
+  segmentedBar: {
+    flexDirection: "row",
+    backgroundColor: C.card,
+    borderRadius: 9999,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  segBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 9999,
+    alignItems: "center",
+  },
+  segBtnActive: {
+    backgroundColor: C.primary,
+  },
+  segText: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingSemiBold,
+    color: C.muted,
+  },
+  segTextActive: {
+    color: C.onPrimary,
+    fontFamily: FontFamily.headingBold,
+  },
+  itemRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 16,
-    backgroundColor: "#3D1700",
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: C.divider,
+    gap: 10,
   },
-  backText: { color: "#FFFFFF", fontWeight: "700" },
-  headerTitle: { color: "#FFFFFF", fontWeight: "800", fontSize: 16 },
-  listContent: { padding: 16, paddingBottom: 40 },
-  section: { gap: 8, marginBottom: 12 },
-  sectionTitle: { fontSize: 14, fontWeight: "800", color: "#3D1700" },
-  pillWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  pill: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, backgroundColor: "#FFF", borderWidth: 1, borderColor: "#DDD" },
-  pillActive: { backgroundColor: "#3D1700", borderColor: "#3D1700" },
-  pillText: { color: "#3D1700", fontWeight: "700", fontSize: 12 },
-  pillTextActive: { color: "#FFF" },
-  row: { flexDirection: "row", gap: 8, alignItems: "center" },
-  input: { backgroundColor: "#FFF", borderWidth: 1, borderColor: "#DDD", borderRadius: 8, padding: 10 },
-  addBtn: { backgroundColor: "#C87D20", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8 },
-  addBtnText: { color: "#FFF", fontWeight: "800" },
-  typeBtn: { flex: 1, padding: 12, borderRadius: 10, backgroundColor: "#FFF", borderWidth: 1, borderColor: "#DDD", alignItems: "center" },
-  typeActiveWhite: { borderColor: "#1E7D44", backgroundColor: "#EAF7EF" },
-  typeActiveRed: { borderColor: "#B42318", backgroundColor: "#FDECEC" },
-  typeTitle: { fontWeight: "800", color: "#3D1700", fontSize: 12 },
-  photoBtn: { flex: 1, padding: 10, borderRadius: 8, backgroundColor: "#EFEAE2", alignItems: "center" },
-  photoBtnText: { fontWeight: "700", color: "#3D1700" },
-  previewImg: { width: "100%", height: 140, borderRadius: 10, marginTop: 6 },
-  card: {
+  prodName: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  meta: {
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+    marginTop: 2,
+    fontVariant: ["tabular-nums"],
+  },
+  stepper: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFF",
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 8,
+    backgroundColor: C.surface,
+    borderRadius: 9999,
+    borderWidth: 1,
+    borderColor: C.outline,
+    padding: 3,
+    gap: 8,
   },
-  cardTitle: { fontWeight: "800", color: "#3D1700" },
-  cardSub: { fontSize: 12, color: "#5C4B40", marginTop: 2 },
-  qtyControls: { flexDirection: "row", alignItems: "center", gap: 8 },
-  qtyBtn: { width: 32, height: 32, borderRadius: 8, backgroundColor: "#EFEAE2", alignItems: "center", justifyContent: "center" },
-  qtyBtnText: { fontWeight: "800", fontSize: 16, color: "#3D1700" },
-  qtyValue: { fontWeight: "800", minWidth: 24, textAlign: "center" },
-  summaryBox: { backgroundColor: "#FFF", padding: 14, borderRadius: 12, marginTop: 10, gap: 6 },
-  summaryLine: { fontWeight: "700", color: "#3D1700" },
-  submitBtn: { marginTop: 8, backgroundColor: "#3D1700", padding: 14, borderRadius: 10, alignItems: "center" },
-  submitText: { color: "#FFF", fontWeight: "800" },
+  stepBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: C.card,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  stepBtnText: {
+    fontSize: 17,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+  },
+  stepQty: {
+    minWidth: 22,
+    textAlign: "center",
+    fontSize: 14,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  photoBtnRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  photoBtn: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 6,
+    backgroundColor: C.primaryContainer,
+    paddingVertical: 11,
+    borderRadius: 9999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  photoBtnText: {
+    color: C.primary,
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+  },
+  photoPreview: {
+    width: "100%",
+    height: 170,
+    borderRadius: 14,
+  },
+  heroBlueCard: {
+    backgroundColor: C.primary,
+    borderRadius: 20,
+    padding: 18,
+  },
+  heroLabel: {
+    color: "rgba(255,255,255,0.85)",
+    fontSize: 12,
+    fontFamily: FontFamily.bodyMedium,
+  },
+  heroValue: {
+    color: C.onPrimary,
+    fontSize: 26,
+    fontFamily: FontFamily.headingExtraBold,
+    fontVariant: ["tabular-nums"],
+    marginTop: 2,
+  },
+  heroSub: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    marginTop: 2,
+  },
+  heroBottleTile: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: C.primaryContainer,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  submitBtn: {
+    backgroundColor: C.primary,
+    borderRadius: 9999,
+    paddingVertical: 15,
+    alignItems: "center",
+  },
+  submitText: {
+    color: C.onPrimary,
+    fontSize: 15,
+    fontFamily: FontFamily.headingBold,
+  },
 });

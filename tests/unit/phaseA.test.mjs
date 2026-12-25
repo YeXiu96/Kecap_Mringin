@@ -55,14 +55,21 @@ test("Sisa titipan menghitung qty_initial - qty_paid - qty_withdrawn - qty_damag
   );
 });
 
-test("Penarikan sebagian menjaga nota tetap RED/ACTIVE; COMPLETED hanya jika semua item sisa = 0", () => {
-  const partialItems = [
-    { qtyInitial: 10, qtyPaid: 4, qtyWithdrawn: 2, qtyDamaged: 0 }, // sisa 4
+test("Nota Titip Jual tetap RED saat belum bayar, berubah WHITE sejak bayar pertama (tetap ACTIVE jika sisa > 0)", () => {
+  const unpaidPartialWithdrawn = [
+    { qtyInitial: 10, qtyPaid: 0, qtyWithdrawn: 2, qtyDamaged: 0 }, // sisa 8, belum bayar
+  ];
+  assert.equal(rules.isNoteCompleted(unpaidPartialWithdrawn), false);
+  assert.equal(rules.deriveNoteColorStatus("CONSIGNMENT", unpaidPartialWithdrawn), "RED");
+  assert.equal(rules.deriveNoteLifecycleStatus("ACTIVE", "CONSIGNMENT", unpaidPartialWithdrawn), "ACTIVE");
+
+  const partialPaidItems = [
+    { qtyInitial: 10, qtyPaid: 4, qtyWithdrawn: 2, qtyDamaged: 0 }, // sisa 4, sudah bayar sebagian
     { qtyInitial: 5, qtyPaid: 5, qtyWithdrawn: 0, qtyDamaged: 0 },  // sisa 0
   ];
-  assert.equal(rules.isNoteCompleted(partialItems), false);
-  assert.equal(rules.deriveNoteColorStatus("CONSIGNMENT", partialItems), "RED");
-  assert.equal(rules.deriveNoteLifecycleStatus("ACTIVE", "CONSIGNMENT", partialItems), "ACTIVE");
+  assert.equal(rules.isNoteCompleted(partialPaidItems), false);
+  assert.equal(rules.deriveNoteColorStatus("CONSIGNMENT", partialPaidItems), "WHITE");
+  assert.equal(rules.deriveNoteLifecycleStatus("ACTIVE", "CONSIGNMENT", partialPaidItems), "ACTIVE");
 
   const doneItems = [
     { qtyInitial: 10, qtyPaid: 6, qtyWithdrawn: 3, qtyDamaged: 1 }, // sisa 0
@@ -101,6 +108,26 @@ test("Nota yang sudah ada pembayaran/setoran hanya bisa dibatalkan oleh owner", 
   assert.equal(rules.canCancelNote(salesCreator, consignmentNote, false), true);
   assert.equal(rules.canCancelNote(salesCreator, consignmentNote, true), false);
   assert.equal(rules.canCancelNote(ownerActive, consignmentNote, true), true);
+});
+
+test("Salah input pickup/kembali barang hanya boleh dibatalkan di hari yang sama", () => {
+  const todayIso = "2026-12-24T09:00:00.000Z";
+  const sameDayNow = "2026-12-24T14:00:00.000Z";
+  const nextDayNow = "2026-12-25T08:00:00.000Z";
+  const pickupMov = {
+    movementType: "SALES_PICKUP",
+    salesId: "sales-1",
+    createdBy: "sales-1",
+    createdAt: todayIso,
+  };
+  assert.equal(rules.canCancelStockMovement(salesCreator, pickupMov, sameDayNow), true);
+  assert.equal(rules.canCancelStockMovement(salesReplacement, pickupMov, sameDayNow), false);
+  assert.equal(rules.canCancelStockMovement(ownerActive, pickupMov, sameDayNow), true);
+  assert.equal(rules.canCancelStockMovement(salesCreator, pickupMov, nextDayNow), false);
+  assert.equal(
+    rules.canCancelStockMovement(salesCreator, { ...pickupMov, cancelledAt: sameDayNow }, sameDayNow),
+    false
+  );
 });
 
 fs.rmSync(tempDir, { recursive: true, force: true });

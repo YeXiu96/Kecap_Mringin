@@ -1,7 +1,6 @@
 import * as SecureStore from "expo-secure-store";
-import { Platform } from "react-native";
 
-const isWeb = Platform.OS === "web";
+const isWeb = process.env.EXPO_OS === "web";
 
 // Saat web di-render di server (output "static"), window belum ada
 const hasLocalStorage = () => typeof window !== "undefined" && !!window.localStorage;

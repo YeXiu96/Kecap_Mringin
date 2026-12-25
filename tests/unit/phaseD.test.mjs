@@ -50,13 +50,14 @@ test("Setoran hanya menghitung note_payments yang settlementId = null (mencegah 
   });
 });
 
-test("Rumus rekonsiliasi barang: diambil + ditarik = diserahkan + sisa layak + rusak", () => {
+test("Rumus rekonsiliasi barang: diambil + ditarik = diserahkan + dikembalikan + sisa layak + rusak", () => {
   // Sales ambil 30 dari gudang + tarik 5 dari toko = 35
-  // Diserahkan ke toko 25 + sisa layak 8 + rusak 2 = 35
+  // Diserahkan ke toko 20 + dikembalikan ke gudang 5 + sisa layak 8 + rusak 2 = 35
   const balanced = calc.reconcileStockFormula({
     takenFromWarehouse: 30,
     withdrawnFromStore: 5,
-    deliveredToStore: 25,
+    deliveredToStore: 20,
+    returnedToWarehouse: 5,
     remainingGood: 8,
     damaged: 2,
   });
@@ -66,11 +67,17 @@ test("Rumus rekonsiliasi barang: diambil + ditarik = diserahkan + sisa layak + r
   const mismatch = calc.reconcileStockFormula({
     takenFromWarehouse: 30,
     withdrawnFromStore: 5,
-    deliveredToStore: 25,
+    deliveredToStore: 20,
+    returnedToWarehouse: 5,
     remainingGood: 7,
     damaged: 2,
   });
   assert.deepEqual(mismatch, { leftSide: 35, rightSide: 34, isBalanced: false, diff: -1 });
+
+  // Pengembalian sisa layak dari sales ke gudang
+  const ret = calc.applySalesReturnToWarehouse(50, 12, 5);
+  assert.deepEqual(ret, { warehouseStock: 55, salesGoodQty: 7 });
+  assert.throws(() => calc.applySalesReturnToWarehouse(50, 3, 5), /tidak mencukupi/);
 });
 
 test("Rumus rekonsiliasi uang setoran mendeteksi cocok vs selisih", () => {

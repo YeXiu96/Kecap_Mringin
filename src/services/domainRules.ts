@@ -1,4 +1,4 @@
-import { Note, NoteColorStatus, NoteItem, NoteLifecycleStatus, Profile } from "@/types/domain";
+import { Note, NoteColorStatus, NoteItem, NoteLifecycleStatus, Profile, StockMovement } from "@/types/domain";
 
 export type NoteItemBalanceInput = Pick<
   NoteItem,
@@ -17,12 +17,20 @@ export function isNoteCompleted(items: readonly NoteItemBalanceInput[]): boolean
   return items.every((item) => calculateRemainingConsignment(item) === 0);
 }
 
+/**
+ * Sesuai ALUR_TERBARU.md Bagian 5:
+ * - UPFRONT selalu WHITE.
+ * - CONSIGNMENT berubah menjadi WHITE setelah pembayaran pertama (qtyPaid > 0),
+ *   atau jika seluruh item sudah habis (sisa = 0). Namun WHITE belum berarti COMPLETED!
+ */
 export function deriveNoteColorStatus(
   noteType: Note["noteType"],
   items: readonly NoteItemBalanceInput[]
 ): NoteColorStatus {
   if (noteType === "UPFRONT") return "WHITE";
-  return isNoteCompleted(items) ? "WHITE" : "RED";
+  const hasAnyPayment = items.some((item) => item.qtyPaid > 0);
+  if (hasAnyPayment || isNoteCompleted(items)) return "WHITE";
+  return "RED";
 }
 
 export function deriveNoteLifecycleStatus(
@@ -76,4 +84,31 @@ export function canCancelNote(
   if (profile.role === "owner") return true;
   if (hasPaymentsOrSettlement) return false;
   return note.creatorSalesId === profile.id;
+}
+
+/** Membandingkan apakah dua ISO timestamp berada pada tanggal kalender lokal yang sama. */
+export function isSameCalendarDay(isoA: string, isoB: string = new Date().toISOString()): boolean {
+  const a = new Date(isoA);
+  const b = new Date(isoB);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+/** Salah input pickup/return gudang boleh dibatalkan di hari yang sama oleh pembuatnya (atau owner). */
+export function canCancelStockMovement(
+  profile: Profile | null,
+  movement: Pick<StockMovement, "movementType" | "salesId" | "createdBy" | "createdAt" | "cancelledAt">,
+  nowIso?: string
+): boolean {
+  if (!profile || !profile.isActive) return false;
+  if (movement.cancelledAt) return false;
+  if (movement.movementType !== "SALES_PICKUP" && movement.movementType !== "SALES_RETURN_WAREHOUSE") {
+    return false;
+  }
+  if (!isSameCalendarDay(movement.createdAt, nowIso)) return false;
+  if (profile.role === "owner") return true;
+  return movement.salesId === profile.id || movement.createdBy === profile.id;
 }

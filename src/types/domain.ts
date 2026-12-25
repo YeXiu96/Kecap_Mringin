@@ -118,3 +118,31 @@ export interface Settlement {
   confirmedBy?: string;
   createdAt: string;
 }
+
+export type StockMovementType =
+  | "WAREHOUSE_TO_SALES"
+  | "SALES_PICKUP"
+  | "SALES_RETURN_WAREHOUSE"
+  | "SALES_PICKUP_CANCELLED"
+  | "SALES_RETURN_CANCELLED"
+  | "SOLD_UPFRONT"
+  | "CONSIGNMENT_OUT"
+  | "CONSIGNMENT_SOLD"
+  | "CONSIGNMENT_RETURN_GOOD"
+  | "RETURN_DAMAGED"
+  | "SETTLEMENT_RETURN";
+
+export interface StockMovement {
+  readonly id: string;
+  readonly productId: string;
+  salesId?: string;
+  storeId?: string;
+  noteId?: string;
+  movementType: StockMovementType;
+  qty: number;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  createdBy: string;
+  createdAt: string;
+}

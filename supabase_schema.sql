@@ -406,6 +406,10 @@ create table if not exists public.stock_movements (
   movement_type text not null check (
     movement_type in (
       'WAREHOUSE_TO_SALES',
+      'SALES_PICKUP',
+      'SALES_RETURN_WAREHOUSE',
+      'SALES_PICKUP_CANCELLED',
+      'SALES_RETURN_CANCELLED',
       'SOLD_UPFRONT',
       'CONSIGNMENT_OUT',
       'CONSIGNMENT_SOLD',
@@ -415,11 +419,36 @@ create table if not exists public.stock_movements (
     )
   ),
   qty int not null,
+  cancelled_at timestamptz,
+  cancelled_by uuid references public.profiles(id),
+  cancel_reason text,
   created_by uuid not null references public.profiles(id),
   created_at timestamptz not null default now()
 );
 
 alter table public.stock_movements enable row level security;
+
+-- Migrasi aman untuk database lama yang tabel stock_movements-nya sudah terlanjur dibuat
+alter table public.stock_movements add column if not exists cancelled_at timestamptz;
+alter table public.stock_movements add column if not exists cancelled_by uuid references public.profiles(id);
+alter table public.stock_movements add column if not exists cancel_reason text;
+
+alter table public.stock_movements drop constraint if exists stock_movements_movement_type_check;
+alter table public.stock_movements add constraint stock_movements_movement_type_check check (
+  movement_type in (
+    'WAREHOUSE_TO_SALES',
+    'SALES_PICKUP',
+    'SALES_RETURN_WAREHOUSE',
+    'SALES_PICKUP_CANCELLED',
+    'SALES_RETURN_CANCELLED',
+    'SOLD_UPFRONT',
+    'CONSIGNMENT_OUT',
+    'CONSIGNMENT_SOLD',
+    'CONSIGNMENT_RETURN_GOOD',
+    'RETURN_DAMAGED',
+    'SETTLEMENT_RETURN'
+  )
+);
 
 drop policy if exists "stock_movements_select" on public.stock_movements;
 create policy "stock_movements_select"
@@ -485,6 +514,207 @@ begin
 
   insert into public.stock_movements (product_id, sales_id, movement_type, qty, created_by)
   values (p_product_id, p_sales_id, 'WAREHOUSE_TO_SALES', p_qty, auth.uid());
+end;
+$$;
+
+-- Sales mengambil stok langsung dari gudang ke stok bawaan sendiri (ALUR_TERBARU Bagian 4)
+create or replace function public.sales_pickup_stock(
+  p_movement_id uuid,
+  p_product_id uuid,
+  p_qty int
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_warehouse_stock int;
+begin
+  if not public.is_active_user() then
+    raise exception 'Akun Anda belum aktif.';
+  end if;
+
+  if p_qty is null or p_qty <= 0 then
+    raise exception 'Jumlah pengambilan harus lebih dari 0.';
+  end if;
+
+  if exists (select 1 from public.stock_movements where id = p_movement_id) then
+    return p_movement_id; -- Idempotent
+  end if;
+
+  select warehouse_stock into v_warehouse_stock
+  from public.products
+  where id = p_product_id and is_active = true
+  for update;
+
+  if not found then
+    raise exception 'Produk tidak ditemukan atau tidak aktif.';
+  end if;
+
+  if v_warehouse_stock < p_qty then
+    raise exception 'Stok gudang tidak mencukupi (tersedia: %, diminta: %).', v_warehouse_stock, p_qty;
+  end if;
+
+  update public.products
+  set warehouse_stock = warehouse_stock - p_qty,
+      updated_at = now()
+  where id = p_product_id;
+
+  insert into public.sales_inventory (sales_id, product_id, good_qty, damaged_qty, updated_at)
+  values (v_uid, p_product_id, p_qty, 0, now())
+  on conflict (sales_id, product_id) do update
+    set good_qty = public.sales_inventory.good_qty + p_qty,
+        updated_at = now();
+
+  insert into public.stock_movements (id, product_id, sales_id, movement_type, qty, created_by)
+  values (p_movement_id, p_product_id, v_uid, 'SALES_PICKUP', p_qty, v_uid);
+
+  return p_movement_id;
+end;
+$$;
+
+-- Sales mengembalikan sisa stok layak ke gudang (ALUR_TERBARU Bagian 4)
+create or replace function public.sales_return_to_warehouse(
+  p_movement_id uuid,
+  p_product_id uuid,
+  p_qty int
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_sales_good int;
+begin
+  if not public.is_active_user() then
+    raise exception 'Akun Anda belum aktif.';
+  end if;
+
+  if p_qty is null or p_qty <= 0 then
+    raise exception 'Jumlah pengembalian harus lebih dari 0.';
+  end if;
+
+  if exists (select 1 from public.stock_movements where id = p_movement_id) then
+    return p_movement_id; -- Idempotent
+  end if;
+
+  select good_qty into v_sales_good
+  from public.sales_inventory
+  where sales_id = v_uid and product_id = p_product_id
+  for update;
+
+  if not found or v_sales_good < p_qty then
+    raise exception 'Stok bawaan sales tidak mencukupi (tersedia: %, diminta: %).', coalesce(v_sales_good, 0), p_qty;
+  end if;
+
+  update public.sales_inventory
+  set good_qty = good_qty - p_qty,
+      updated_at = now()
+  where sales_id = v_uid and product_id = p_product_id;
+
+  update public.products
+  set warehouse_stock = warehouse_stock + p_qty,
+      updated_at = now()
+  where id = p_product_id;
+
+  insert into public.stock_movements (id, product_id, sales_id, movement_type, qty, created_by)
+  values (p_movement_id, p_product_id, v_uid, 'SALES_RETURN_WAREHOUSE', p_qty, v_uid);
+
+  return p_movement_id;
+end;
+$$;
+
+-- Membatalkan salah input ambil/kembalikan barang di hari yang sama (tetap tercatat di riwayat)
+create or replace function public.cancel_stock_movement_same_day(
+  p_movement_id uuid,
+  p_reason text default 'Salah input'
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_mov public.stock_movements;
+  v_sales_good int;
+  v_warehouse_stock int;
+begin
+  if not public.is_active_user() then
+    raise exception 'Akun Anda belum aktif.';
+  end if;
+
+  select * into v_mov
+  from public.stock_movements
+  where id = p_movement_id
+  for update;
+
+  if not found then
+    raise exception 'Catatan pergerakan stok tidak ditemukan.';
+  end if;
+
+  if v_mov.cancelled_at is not null then
+    raise exception 'Catatan ini sudah dibatalkan sebelumnya.';
+  end if;
+
+  if v_mov.movement_type not in ('SALES_PICKUP', 'SALES_RETURN_WAREHOUSE') then
+    raise exception 'Hanya catatan ambil atau kembalikan barang yang dapat dibatalkan.';
+  end if;
+
+  if not public.is_owner() and v_mov.sales_id <> v_uid and v_mov.created_by <> v_uid then
+    raise exception 'Anda tidak memiliki izin membatalkan catatan ini.';
+  end if;
+
+  if (v_mov.created_at at time zone 'Asia/Jakarta')::date <> (now() at time zone 'Asia/Jakarta')::date then
+    raise exception 'Pembatalan salah input hanya diperbolehkan di hari yang sama.';
+  end if;
+
+  if v_mov.movement_type = 'SALES_PICKUP' then
+    select good_qty into v_sales_good
+    from public.sales_inventory
+    where sales_id = v_mov.sales_id and product_id = v_mov.product_id
+    for update;
+
+    if coalesce(v_sales_good, 0) < v_mov.qty then
+      raise exception 'Stok sales sudah terpakai, tidak dapat membatalkan pengambilan ini.';
+    end if;
+
+    update public.sales_inventory
+    set good_qty = good_qty - v_mov.qty, updated_at = now()
+    where sales_id = v_mov.sales_id and product_id = v_mov.product_id;
+
+    update public.products
+    set warehouse_stock = warehouse_stock + v_mov.qty, updated_at = now()
+    where id = v_mov.product_id;
+  else
+    select warehouse_stock into v_warehouse_stock
+    from public.products
+    where id = v_mov.product_id
+    for update;
+
+    if coalesce(v_warehouse_stock, 0) < v_mov.qty then
+      raise exception 'Stok gudang sudah berkurang, tidak dapat membatalkan pengembalian ini.';
+    end if;
+
+    update public.products
+    set warehouse_stock = warehouse_stock - v_mov.qty, updated_at = now()
+    where id = v_mov.product_id;
+
+    insert into public.sales_inventory (sales_id, product_id, good_qty, damaged_qty, updated_at)
+    values (v_mov.sales_id, v_mov.product_id, v_mov.qty, 0, now())
+    on conflict (sales_id, product_id) do update
+      set good_qty = public.sales_inventory.good_qty + v_mov.qty, updated_at = now();
+  end if;
+
+  update public.stock_movements
+  set cancelled_at = now(),
+      cancelled_by = v_uid,
+      cancel_reason = coalesce(nullif(trim(p_reason), ''), 'Salah input')
+  where id = p_movement_id;
 end;
 $$;
 
@@ -569,6 +799,8 @@ begin
         updated_at = now()
     where sales_id = v_uid and product_id = v_product.id;
 
+    -- qty_paid dimulai dari 0; untuk UPFRONT trigger trg_enforce_payment_within_remaining
+    -- akan menaikkan qty_paid = v_qty secara atomik saat note_payments dimasukkan di bawah.
     insert into public.note_items (
       note_id, product_id, product_name_snapshot,
       qty_initial, qty_paid, qty_withdrawn, qty_damaged,
@@ -576,7 +808,7 @@ begin
     )
     values (
       p_note_id, v_product.id, v_product.name,
-      v_qty, case when p_note_type = 'UPFRONT' then v_qty else 0 end, 0, 0,
+      v_qty, 0, 0, 0,
       v_product.factory_price, v_product.sales_margin, v_product.store_price
     )
     returning id into v_note_item_id;
@@ -613,7 +845,9 @@ $$;
 -- 6. RPC PEMBAYARAN APPEND-ONLY, PENARIKAN TITIPAN, & RETUR (TAHAP C)
 -- ----------------------------------------------------------------------------
 
--- Helper internal: selesaikan nota titip jual jika seluruh item sisa = 0
+-- Helper internal (ALUR_TERBARU Bagian 5):
+-- 1. Nota Titip Jual berubah menjadi WHITE sejak pembayaran pertama (qty_paid > 0).
+-- 2. Nota baru COMPLETED saat seluruh item memiliki sisa = 0.
 create or replace function public.refresh_consignment_completion(p_note_id uuid)
 returns void
 language plpgsql
@@ -622,6 +856,7 @@ set search_path = public
 as $$
 declare
   v_has_remaining boolean;
+  v_has_payment boolean;
 begin
   select exists (
     select 1 from public.note_items
@@ -629,10 +864,19 @@ begin
       and (qty_initial - qty_paid - qty_withdrawn - qty_damaged) > 0
   ) into v_has_remaining;
 
+  select exists (
+    select 1 from public.note_items
+    where note_id = p_note_id and qty_paid > 0
+  ) into v_has_payment;
+
   if not v_has_remaining then
     update public.notes
     set color_status = 'WHITE',
         lifecycle_status = 'COMPLETED'
+    where id = p_note_id and note_type = 'CONSIGNMENT' and lifecycle_status = 'ACTIVE';
+  elsif v_has_payment then
+    update public.notes
+    set color_status = 'WHITE'
     where id = p_note_id and note_type = 'CONSIGNMENT' and lifecycle_status = 'ACTIVE';
   end if;
 end;
@@ -710,11 +954,12 @@ begin
 end;
 $$;
 
--- Penarikan sisa titipan (boleh sebagian; nota COMPLETED jika sisa = 0)
+-- Penarikan sisa titipan (idempotent via p_withdraw_id; boleh sebagian; nota COMPLETED jika sisa = 0)
 create or replace function public.withdraw_consignment_stock(
   p_note_id uuid,
   p_note_item_id uuid,
-  p_qty int
+  p_qty int,
+  p_withdraw_id uuid default null
 )
 returns void
 language plpgsql
@@ -733,6 +978,10 @@ begin
 
   if p_qty is null or p_qty <= 0 then
     raise exception 'Jumlah penarikan harus lebih dari 0.';
+  end if;
+
+  if p_withdraw_id is not null and exists (select 1 from public.stock_movements where id = p_withdraw_id) then
+    return; -- Idempotent jika retry dari antrean offline
   end if;
 
   select * into v_note from public.notes where id = p_note_id for update;
@@ -767,8 +1016,8 @@ begin
     set good_qty = public.sales_inventory.good_qty + p_qty,
         updated_at = now();
 
-  insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
-  values (v_item.product_id, v_uid, v_note.store_id, p_note_id, 'CONSIGNMENT_RETURN_GOOD', p_qty, v_uid);
+  insert into public.stock_movements (id, product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
+  values (coalesce(p_withdraw_id, gen_random_uuid()), v_item.product_id, v_uid, v_note.store_id, p_note_id, 'CONSIGNMENT_RETURN_GOOD', p_qty, v_uid);
 
   perform public.refresh_consignment_completion(p_note_id);
 end;
@@ -815,6 +1064,10 @@ begin
   select * into v_note from public.notes where id = p_note_id for update;
   if not found or v_note.lifecycle_status = 'CANCELLED' then
     raise exception 'Nota tidak ditemukan atau sudah dibatalkan.';
+  end if;
+
+  if not public.is_owner() and v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
+    raise exception 'Anda tidak memiliki izin mencatat retur untuk nota ini.';
   end if;
 
   select * into v_item
@@ -1040,6 +1293,8 @@ declare
   v_uid uuid := auth.uid();
   v_note public.notes;
   v_has_payments boolean;
+  v_item public.note_items;
+  v_restore_qty int;
 begin
   if not public.is_active_user() then
     raise exception 'Akun Anda belum aktif.';
@@ -1067,11 +1322,168 @@ begin
     end if;
   end if;
 
+  -- Kembalikan sisa botol titipan yang belum laku/ditarik/rusak ke stok layak sales pembuat nota
+  if v_note.note_type = 'CONSIGNMENT' then
+    for v_item in
+      select * from public.note_items
+      where note_id = p_note_id
+      for update
+    loop
+      v_restore_qty := v_item.qty_initial - v_item.qty_paid - v_item.qty_withdrawn - v_item.qty_damaged;
+      if v_restore_qty > 0 then
+        insert into public.sales_inventory (sales_id, product_id, good_qty, damaged_qty, updated_at)
+        values (v_note.creator_sales_id, v_item.product_id, v_restore_qty, 0, now())
+        on conflict (sales_id, product_id) do update
+          set good_qty = public.sales_inventory.good_qty + v_restore_qty,
+              updated_at = now();
+
+        insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
+        values (v_item.product_id, v_note.creator_sales_id, v_note.store_id, p_note_id, 'CONSIGNMENT_RETURN_GOOD', v_restore_qty, v_uid);
+      end if;
+    end loop;
+  end if;
+
   update public.notes
   set lifecycle_status = 'CANCELLED',
       cancel_reason = trim(p_reason),
       cancelled_by = v_uid,
       cancelled_at = now()
   where id = p_note_id;
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 8. STORAGE BUCKET & RLS POLICY (FOTO NOTA, PEMBAYARAN, RETUR)
+-- ----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public)
+values ('mringin-media', 'mringin-media', false)
+on conflict (id) do nothing;
+
+drop policy if exists "mringin_media_select_active_users" on storage.objects;
+create policy "mringin_media_select_active_users"
+  on storage.objects for select
+  to authenticated
+  using (bucket_id = 'mringin-media' and public.is_active_user());
+
+drop policy if exists "mringin_media_insert_active_users" on storage.objects;
+create policy "mringin_media_insert_active_users"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'mringin-media' and public.is_active_user());
+
+drop policy if exists "mringin_media_update_active_users" on storage.objects;
+create policy "mringin_media_update_active_users"
+  on storage.objects for update
+  to authenticated
+  using (bucket_id = 'mringin-media' and public.is_active_user())
+  with check (bucket_id = 'mringin-media' and public.is_active_user());
+
+-- ----------------------------------------------------------------------------
+-- 9. INDEX PERFORMA UNTUK FOREIGN KEY & QUERY OPERASIONAL
+-- ----------------------------------------------------------------------------
+create index if not exists idx_notes_store_id on public.notes (store_id);
+create index if not exists idx_notes_creator_sales_id on public.notes (creator_sales_id);
+create index if not exists idx_notes_assigned_sales_id on public.notes (assigned_sales_id);
+create index if not exists idx_notes_created_at_desc on public.notes (created_at desc);
+
+create index if not exists idx_note_items_note_id on public.note_items (note_id);
+create index if not exists idx_note_items_product_id on public.note_items (product_id);
+
+create index if not exists idx_note_payments_note_id on public.note_payments (note_id);
+create index if not exists idx_note_payments_unsettled_by_receiver
+  on public.note_payments (received_by, paid_at desc)
+  where settlement_id is null;
+
+create index if not exists idx_returns_note_id on public.returns (note_id);
+create index if not exists idx_settlements_sales_created_at on public.settlements (sales_id, created_at desc);
+create index if not exists idx_stock_movements_sales_created_at on public.stock_movements (sales_id, created_at desc);
+create index if not exists idx_stock_movements_product_id on public.stock_movements (product_id);
+
+-- ----------------------------------------------------------------------------
+-- 10. RPC AGREGASI KPI OWNER SERVER-SIDE (AKURAT TANPA BATAS LIMIT CLIENT)
+-- ----------------------------------------------------------------------------
+create or replace function public.get_owner_dashboard_summary()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_total_warehouse bigint;
+  v_active_products bigint;
+  v_active_billing bigint;
+  v_pending_settlements bigint;
+  v_active_sales bigint;
+  v_total_sales_accounts bigint;
+  v_total_sales_value bigint;
+  v_sales_performance jsonb;
+begin
+  if not public.is_owner() then
+    raise exception 'Akses ditolak: hanya owner yang dapat melihat ringkasan gudang.';
+  end if;
+
+  select coalesce(sum(warehouse_stock), 0), count(*)
+  into v_total_warehouse, v_active_products
+  from public.products
+  where is_active = true;
+
+  select count(*)
+  into v_active_billing
+  from public.notes
+  where note_type = 'CONSIGNMENT' and lifecycle_status = 'ACTIVE';
+
+  select count(*)
+  into v_pending_settlements
+  from public.settlements
+  where status = 'PENDING';
+
+  select count(*) filter (where is_active = true), count(*)
+  into v_active_sales, v_total_sales_accounts
+  from public.profiles
+  where role = 'sales';
+
+  select coalesce(sum(ni.qty_paid * ni.store_price_snapshot), 0)
+  into v_total_sales_value
+  from public.note_items ni
+  join public.notes n on n.id = ni.note_id
+  where n.lifecycle_status <> 'CANCELLED';
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', p.id,
+        'fullName', p.full_name,
+        'isActive', p.is_active,
+        'bottles', coalesce(perf.bottles, 0),
+        'revenue', coalesce(perf.revenue, 0)
+      )
+      order by p.full_name asc
+    ),
+    '[]'::jsonb
+  )
+  into v_sales_performance
+  from public.profiles p
+  left join lateral (
+    select
+      coalesce(sum(ni.qty_paid), 0) as bottles,
+      coalesce(sum(ni.qty_paid * ni.store_price_snapshot), 0) as revenue
+    from public.notes n
+    join public.note_items ni on ni.note_id = n.id
+    where n.lifecycle_status <> 'CANCELLED'
+      and (n.creator_sales_id = p.id or n.assigned_sales_id = p.id)
+  ) perf on true
+  where p.role = 'sales';
+
+  return jsonb_build_object(
+    'totalWarehouse', v_total_warehouse,
+    'activeProductsCount', v_active_products,
+    'activeBillingCount', v_active_billing,
+    'totalPendingSettlements', v_pending_settlements,
+    'activeSalesCount', v_active_sales,
+    'totalSalesAccountsCount', v_total_sales_accounts,
+    'totalSalesValue', v_total_sales_value,
+    'salesPerformance', v_sales_performance
+  );
 end;
 $$;

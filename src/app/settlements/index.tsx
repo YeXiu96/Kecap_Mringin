@@ -1,20 +1,29 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   Pressable,
+  RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { router, useFocusEffect } from "expo-router";
-import { AppTheme } from "@/constants/appTheme";
+import { useFocusEffect } from "expo-router";
+import { AppIcon } from "@/components/app-icon";
+import {
+  BlueHeader,
+  FormSheetModal,
+  OwnerBottomNav,
+  SalesBottomNav,
+  ScreenFrame,
+  SheetBody,
+} from "@/components/wireframe-shell";
+import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
-import { calculateExpectedSettlement } from "@/services/calculationService";
-import { canAccessOwnerFeature } from "@/services/domainRules";
-import { fetchSalesInventory } from "@/services/inventoryService";
+import { calculateExpectedSettlement, reconcileCashFormula } from "@/services/calculationService";
+import { fetchActiveSalesAccounts, fetchSalesInventory } from "@/services/inventoryService";
 import {
   confirmSettlement,
   fetchSettlements,
@@ -22,233 +31,716 @@ import {
   submitDailySettlement,
   subscribeSettlements,
 } from "@/services/settlementService";
-import { NotePayment, SalesInventory, Settlement } from "@/types/domain";
+import { NotePayment, Profile, SalesInventory, Settlement } from "@/types/domain";
+
+const C = WireframeTheme.colors;
+
+function showMsg(title: string, msg: string) {
+  if (process.env.EXPO_OS === "web" && typeof window !== "undefined") window.alert(`${title}\n\n${msg}`);
+  else Alert.alert(title, msg);
+}
+
+type OwnerFilter = "ALL" | "PENDING" | "DISCREPANCY" | "CONFIRMED";
 
 export default function SettlementsScreen() {
-  const { user, profile } = useAuth();
-  const isOwner = canAccessOwnerFeature(profile);
+  const { profile } = useAuth();
+  const isOwner = profile?.role === "owner";
 
   const [settlements, setSettlements] = useState<Settlement[]>([]);
-  const [unsettled, setUnsettled] = useState<NotePayment[]>([]);
-  const [inventories, setInventories] = useState<SalesInventory[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
+  const [inventory, setInventory] = useState<SalesInventory[]>([]);
+  const [salesAccounts, setSalesAccounts] = useState<Profile[]>([]);
+  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>("ALL");
+  const [refreshing, setRefreshing] = useState(false);
 
   const [cashInput, setCashInput] = useState("");
   const [goodInput, setGoodInput] = useState("");
   const [damagedInput, setDamagedInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  const userId = user?.id;
-  const loadAll = useCallback(async () => {
-    if (!userId) return;
+  const [verifyTarget, setVerifyTarget] = useState<Settlement | null>(null);
+  const [discrepancyNote, setDiscrepancyNote] = useState("");
+
+  const loadData = useCallback(async () => {
+    if (!profile) return;
     try {
-      const list = await fetchSettlements(isOwner ? undefined : userId);
+      const list = await fetchSettlements(isOwner ? undefined : profile.id);
       setSettlements(list);
-      if (!isOwner) {
-        const [pay, inv] = await Promise.all([
-          fetchUnsettledPayments(userId),
-          fetchSalesInventory(userId),
+      if (isOwner) {
+        const accounts = await fetchActiveSalesAccounts();
+        setSalesAccounts(accounts);
+      } else {
+        const [payments, inv] = await Promise.all([
+          fetchUnsettledPayments(profile.id),
+          fetchSalesInventory(profile.id),
         ]);
-        setUnsettled(pay);
-        setInventories(inv);
+        setUnsettledPayments(payments);
+        setInventory(inv);
+        const expected = calculateExpectedSettlement(payments, inv);
+        setCashInput(String(expected.expectedCash));
+        setGoodInput(String(expected.expectedGoodStock));
+        setDamagedInput(String(expected.expectedDamagedStock));
       }
     } catch (err: any) {
-      Alert.alert("Gagal Memuat", err.message);
-    } finally {
-      setLoading(false);
+      console.warn("Gagal memuat setoran:", err?.message);
     }
-  }, [isOwner, userId]);
+  }, [isOwner, profile]);
 
   useFocusEffect(
     useCallback(() => {
-      void loadAll();
-      return subscribeSettlements((updated) => setSettlements([...updated]));
-    }, [loadAll])
+      void loadData();
+      return subscribeSettlements((list) => setSettlements([...list]));
+    }, [loadData])
   );
 
-  const expected = useMemo(
-    () => calculateExpectedSettlement(unsettled, inventories),
-    [unsettled, inventories]
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await loadData();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const salesMap = useMemo(() => {
+    const map = new Map(salesAccounts.map((a) => [a.id, a.fullName]));
+    if (profile) map.set(profile.id, profile.fullName);
+    return map;
+  }, [profile, salesAccounts]);
+
+  const expectedSummary = useMemo(
+    () => calculateExpectedSettlement(unsettledPayments, inventory),
+    [inventory, unsettledPayments]
   );
+
+  const ownerTotals = useMemo(() => {
+    const totalReported = settlements.reduce((sum, st) => sum + st.submittedCash, 0);
+    const pendingCount = settlements.filter((st) => st.status === "PENDING").length;
+    const diffCount = settlements.filter((st) => st.status === "DISCREPANCY").length;
+    return { totalReported, pendingCount, diffCount };
+  }, [settlements]);
+
+  const displayedSettlements = useMemo(() => {
+    if (!isOwner || ownerFilter === "ALL") return settlements;
+    return settlements.filter((st) => st.status === ownerFilter);
+  }, [isOwner, ownerFilter, settlements]);
 
   const handleSubmitSettlement = async () => {
-    setBusy(true);
+    if (!profile) return;
+    setSubmitting(true);
     try {
       await submitDailySettlement({
-        submittedCash: Number(cashInput || expected.expectedCash),
-        submittedGoodStock: Number(goodInput || expected.expectedGoodStock),
-        submittedDamagedStock: Number(damagedInput || expected.expectedDamagedStock),
-        discrepancyNote: noteInput,
-        salesId: userId,
+        submittedCash: Number(cashInput) || 0,
+        submittedGoodStock: Number(goodInput) || 0,
+        submittedDamagedStock: Number(damagedInput) || 0,
+        discrepancyNote: noteInput.trim() || undefined,
+        salesId: profile.id,
       });
-      setCashInput("");
-      setGoodInput("");
-      setDamagedInput("");
       setNoteInput("");
-      await loadAll();
-      Alert.alert("Berhasil", "Setoran harian berhasil dikirim ke Owner.");
+      await loadData();
+      showMsg("Setoran Terkirim", "Laporan setoran harian menunggu verifikasi Owner.");
     } catch (err: any) {
-      Alert.alert("Gagal Setor", err.message);
+      showMsg("Gagal Mengirim Setoran", err?.message || "Terjadi kesalahan.");
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   };
 
-  const handleConfirm = async (settlementId: string, isMatch: boolean) => {
-    setBusy(true);
+  const handleOwnerVerify = async (isMatch: boolean) => {
+    if (!verifyTarget) return;
+    if (!isMatch && !discrepancyNote.trim()) {
+      showMsg("Catatan Selisih", "Isi keterangan selisih terlebih dahulu.");
+      return;
+    }
+    setSubmitting(true);
     try {
       await confirmSettlement({
-        settlementId,
+        settlementId: verifyTarget.id,
         isMatch,
-        discrepancyNote: isMatch ? undefined : noteInput || "Selisih ditemukan saat pengecekan.",
+        discrepancyNote: isMatch ? undefined : discrepancyNote.trim(),
       });
-      await loadAll();
+      setVerifyTarget(null);
+      setDiscrepancyNote("");
+      await loadData();
+      showMsg("Berhasil", isMatch ? "Setoran dikonfirmasi cocok." : "Selisih setoran dicatat.");
     } catch (err: any) {
-      Alert.alert("Gagal Konfirmasi", err.message);
+      showMsg("Gagal Verifikasi", err?.message || "Terjadi kesalahan.");
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   };
 
-  if (loading) {
-    return (
-      <View style={s.center}>
-        <ActivityIndicator size="large" color={AppTheme.colors.primary} />
-      </View>
-    );
-  }
-
   return (
-    <View style={s.container}>
-      <View style={s.header}>
-        <Pressable onPress={() => router.back()}>
-          <Text style={s.backText}>← Kembali</Text>
-        </Pressable>
-        <Text style={s.headerTitle}>Setoran Harian</Text>
-        <View style={{ width: 60 }} />
-      </View>
-
-      <FlatList
-        data={settlements}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={s.list}
-        ListHeaderComponent={
-          !isOwner ? (
-            <View style={s.box}>
-              <Text style={s.boxTitle}>Ringkasan Belum Disetor</Text>
-              <Text style={s.meta}>
-                Tagihan Setoran Owner: Rp{expected.expectedCash.toLocaleString("id-ID")} ({unsettled.length} pembayaran)
-              </Text>
-              <Text style={s.meta}>
-                Bagian Sales: Rp{expected.expectedSalesMargin.toLocaleString("id-ID")}
-              </Text>
-              <Text style={s.meta}>
-                Stok Layak: {expected.expectedGoodStock} btl • Rusak: {expected.expectedDamagedStock} btl
-              </Text>
-
-              <TextInput
-                style={s.input}
-                keyboardType="number-pad"
-                value={cashInput}
-                onChangeText={setCashInput}
-                placeholder={`Uang disetor (default: ${expected.expectedCash})`}
-              />
-              <View style={s.row}>
-                <TextInput
-                  style={[s.input, s.half]}
-                  keyboardType="number-pad"
-                  value={goodInput}
-                  onChangeText={setGoodInput}
-                  placeholder={`Sisa layak (${expected.expectedGoodStock})`}
-                />
-                <TextInput
-                  style={[s.input, s.half]}
-                  keyboardType="number-pad"
-                  value={damagedInput}
-                  onChangeText={setDamagedInput}
-                  placeholder={`Rusak (${expected.expectedDamagedStock})`}
-                />
-              </View>
-              <TextInput
-                style={s.input}
-                value={noteInput}
-                onChangeText={setNoteInput}
-                placeholder="Catatan selisih (opsional)..."
-              />
-              <Pressable style={s.btnPrimary} onPress={handleSubmitSettlement} disabled={busy}>
-                <Text style={s.btnText}>{busy ? "Mengirim..." : "Kirim Setoran Harian"}</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={s.box}>
-              <Text style={s.boxTitle}>Catatan Konfirmasi Owner</Text>
-              <TextInput
-                style={s.input}
-                value={noteInput}
-                onChangeText={setNoteInput}
-                placeholder="Catatan jika ada selisih uang/barang..."
-              />
-            </View>
-          )
+    <ScreenFrame>
+      <BlueHeader
+        title={isOwner ? "Setoran" : "Setoran Sales"}
+        subtitle={
+          isOwner
+            ? "Pilih setoran sales untuk diverifikasi"
+            : `${profile?.fullName ?? "Sales"} • Laporan harian`
         }
-        renderItem={({ item }) => (
-          <View style={s.card}>
-            <View style={s.rowBetween}>
-              <Text style={s.cardTitle}>{item.settlementDate}</Text>
-              <Text style={s.statusBadge}>{item.status}</Text>
-            </View>
-            <Text style={s.meta}>
-              Setoran: Rp{item.submittedCash.toLocaleString("id-ID")} / Seharusnya: Rp{item.expectedCash.toLocaleString("id-ID")}
-            </Text>
-            <Text style={s.meta}>
-              Stok Layak: {item.submittedGoodStock} / {item.expectedGoodStock} • Rusak: {item.submittedDamagedStock}
-            </Text>
-            {item.discrepancyNote && <Text style={s.noteText}>Catatan: {item.discrepancyNote}</Text>}
+      />
+      <SheetBody>
+        <FlatList
+          data={displayedSettlements}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={s.listContent}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.primary]} />}
+          ListHeaderComponent={
+            isOwner ? (
+              <View style={s.headerBlock}>
+                <View style={s.heroBlueCard}>
+                  <View style={s.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.heroLabel}>Total Setoran Dilaporkan</Text>
+                      <Text style={s.heroValue}>{formatRupiah(ownerTotals.totalReported)}</Text>
+                      <Text style={s.heroSub}>
+                        {settlements.length} setoran • {ownerTotals.pendingCount} menunggu, {ownerTotals.diffCount} selisih
+                      </Text>
+                    </View>
+                    <View style={s.heroBottleTile}>
+                      <AppIcon name="bottle" size={26} color={C.primary} />
+                    </View>
+                  </View>
+                </View>
 
-            {isOwner && item.status === "PENDING" && (
-              <View style={[s.row, { marginTop: 8 }]}>
-                <Pressable style={s.btnGreen} onPress={() => handleConfirm(item.id, true)} disabled={busy}>
-                  <Text style={s.btnText}>Cocok</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterScroll}>
+                  {[
+                    { key: "ALL" as const, label: "Semua" },
+                    { key: "PENDING" as const, label: "Menunggu" },
+                    { key: "DISCREPANCY" as const, label: "Selisih" },
+                    { key: "CONFIRMED" as const, label: "Cocok" },
+                  ].map((tab) => (
+                    <Pressable
+                      key={tab.key}
+                      onPress={() => setOwnerFilter(tab.key)}
+                      style={[s.filterChip, ownerFilter === tab.key && s.filterChipActive]}
+                    >
+                      <Text style={[s.filterText, ownerFilter === tab.key && s.filterTextActive]}>
+                        {tab.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : (
+              <View style={s.headerBlock}>
+                {/* Hero Biru Setoran Sales sesuai wireframes/Sales/setoran_sales */}
+                <View style={s.heroBlueCard}>
+                  <View style={s.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.heroLabel}>Total Uang Disetor ke Owner</Text>
+                      <Text style={s.heroValue}>{formatRupiah(expectedSummary.expectedCash)}</Text>
+                      <Text style={s.heroSub}>
+                        Bagian sales ({unsettledPayments.length} transaksi):{" "}
+                        {formatRupiah(expectedSummary.expectedSalesMargin)}
+                      </Text>
+                    </View>
+                    <View style={s.heroBottleTile}>
+                      <AppIcon name="bottle" size={26} color={C.primary} />
+                    </View>
+                  </View>
+                </View>
+
+                <View style={s.formCard}>
+                  <Text style={s.sectionTitle}>Rekap &amp; Kirim Setoran Hari Ini</Text>
+
+                  <View style={s.rekapRow}>
+                    <View style={[s.circleIcon, { backgroundColor: C.primaryContainer }]}>
+                      <AppIcon name="inventory" size={18} color={C.primary} />
+                    </View>
+                    <Text style={s.rekapLabel}>Sisa Layak Dibawa</Text>
+                    <Text style={[s.rekapVal, { color: C.primary }]}>
+                      {expectedSummary.expectedGoodStock} botol
+                    </Text>
+                  </View>
+
+                  <View style={s.rekapRow}>
+                    <View style={[s.circleIcon, { backgroundColor: C.errorBg }]}>
+                      <AppIcon name="warning" size={18} color={C.error} />
+                    </View>
+                    <Text style={s.rekapLabel}>Botol Rusak</Text>
+                    <Text style={[s.rekapVal, { color: C.error }]}>
+                      {expectedSummary.expectedDamagedStock} botol
+                    </Text>
+                  </View>
+
+                  <View style={s.divider} />
+
+                  <Text style={s.label}>Uang Disetor (Rp)</Text>
+                  <TextInput style={s.input} value={cashInput} onChangeText={setCashInput} keyboardType="numeric" />
+
+                  <View style={s.twoCol}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.label}>Sisa Layak (btl)</Text>
+                      <TextInput style={s.input} value={goodInput} onChangeText={setGoodInput} keyboardType="numeric" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.label}>Botol Rusak (btl)</Text>
+                      <TextInput style={s.input} value={damagedInput} onChangeText={setDamagedInput} keyboardType="numeric" />
+                    </View>
+                  </View>
+
+                  <Text style={s.label}>Catatan (Opsional)</Text>
+                  <TextInput
+                    style={s.input}
+                    value={noteInput}
+                    onChangeText={setNoteInput}
+                    placeholder="Keterangan tambahan jika ada selisih"
+                  />
+
+                  <Pressable
+                    onPress={() => void handleSubmitSettlement()}
+                    disabled={submitting}
+                    style={s.btnPrimary}
+                  >
+                    <Text style={s.btnPrimaryText}>
+                      {submitting ? "Mengirim..." : "Kirim Setoran"}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <Text style={s.sectionTitle}>Riwayat Setoran Sebelumnya</Text>
+              </View>
+            )
+          }
+          renderItem={({ item }) => {
+            const cashCheck = reconcileCashFormula(item.expectedCash, item.submittedCash);
+            const badgeStyle =
+              item.status === "CONFIRMED"
+                ? { bg: C.success, iconBg: C.successBg, fg: C.onPrimary, iconFg: C.success, label: "Cocok" }
+                : item.status === "DISCREPANCY"
+                  ? { bg: C.error, iconBg: C.errorBg, fg: C.onPrimary, iconFg: C.error, label: "Selisih" }
+                  : { bg: C.warning, iconBg: C.warningBg, fg: C.onWarning, iconFg: C.onWarning, label: "Menunggu" };
+
+            return (
+              <Pressable
+                onPress={() => {
+                  if (isOwner && item.status === "PENDING") {
+                    setVerifyTarget(item);
+                    setDiscrepancyNote(item.discrepancyNote ?? "");
+                  }
+                }}
+                style={s.card}
+              >
+                <View style={s.cardRow}>
+                  <View style={[s.circleIcon, { backgroundColor: badgeStyle.iconBg }]}>
+                    <AppIcon
+                      name={isOwner ? "person" : "check"}
+                      size={18}
+                      color={badgeStyle.iconFg}
+                    />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <View style={s.rowBetween}>
+                      <Text style={s.cardTitle}>
+                        {isOwner ? salesMap.get(item.salesId) ?? "Sales" : formatShortDate(item.settlementDate)}
+                      </Text>
+                      <View style={[s.badge, { backgroundColor: badgeStyle.bg }]}>
+                        <Text style={[s.badgeText, { color: badgeStyle.fg }]}>{badgeStyle.label}</Text>
+                      </View>
+                    </View>
+
+                    <Text style={s.meta}>
+                      {isOwner
+                        ? `${formatShortDate(item.createdAt)} ${formatShortTime(item.createdAt)} • Sisa ${item.submittedGoodStock} • Rusak ${item.submittedDamagedStock}`
+                        : `Dicatat pukul ${formatShortTime(item.createdAt)} • Sisa ${item.submittedGoodStock} • Rusak ${item.submittedDamagedStock}`}
+                    </Text>
+
+                    <View style={s.rowBetween}>
+                      <Text style={s.meta}>Disetor / Seharusnya</Text>
+                      <Text style={[s.amount, !cashCheck.isBalanced && { color: C.error }]}>
+                        {formatRupiah(item.submittedCash)} / {formatRupiah(item.expectedCash)}
+                      </Text>
+                    </View>
+
+                    {item.discrepancyNote ? (
+                      <Text style={{ fontSize: 12, color: C.error, fontFamily: FontFamily.bodySemiBold }}>
+                        Catatan: {item.discrepancyNote}
+                      </Text>
+                    ) : null}
+                    {isOwner && item.status === "PENDING" && (
+                      <Text style={s.verifyHint}>Ketuk untuk verifikasi setoran</Text>
+                    )}
+                  </View>
+                </View>
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={s.emptyBox}>
+              <Text style={s.emptyText}>Belum ada riwayat setoran.</Text>
+            </View>
+          }
+        />
+      </SheetBody>
+
+      {/* Modal Verifikasi Setoran sesuai wireframes/owner/verifikasi_setoran */}
+      <FormSheetModal visible={Boolean(verifyTarget)} onClose={() => setVerifyTarget(null)}>
+        <View style={s.modalCard}>
+          <Text style={s.modalTitle}>Verifikasi Setoran</Text>
+          {verifyTarget && (
+            <>
+              <Text style={s.meta}>
+                {salesMap.get(verifyTarget.salesId) ?? "Sales"} • {formatShortDate(verifyTarget.createdAt)}
+              </Text>
+
+              <View style={s.compareCard}>
+                <Text style={s.compareTitle}>Uang Setoran</Text>
+                <View style={s.twoCol}>
+                  <View style={s.compareBox}>
+                    <Text style={s.compareSub}>Catatan Aplikasi</Text>
+                    <Text style={s.compareVal}>{formatRupiah(verifyTarget.expectedCash)}</Text>
+                  </View>
+                  <View
+                    style={[
+                      s.compareBox,
+                      verifyTarget.submittedCash !== verifyTarget.expectedCash
+                        ? { backgroundColor: C.errorBg }
+                        : { backgroundColor: C.successBg },
+                    ]}
+                  >
+                    <Text style={s.compareSub}>Uang Diterima</Text>
+                    <Text
+                      style={[
+                        s.compareVal,
+                        verifyTarget.submittedCash !== verifyTarget.expectedCash
+                          ? { color: C.error }
+                          : { color: C.success },
+                      ]}
+                    >
+                      {formatRupiah(verifyTarget.submittedCash)}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={s.compareCard}>
+                <Text style={s.compareTitle}>Stok Sisa &amp; Rusak</Text>
+                <View style={s.twoCol}>
+                  <View style={s.compareBox}>
+                    <Text style={s.compareSub}>Sisa Layak</Text>
+                    <Text style={s.compareVal}>
+                      {verifyTarget.submittedGoodStock} / {verifyTarget.expectedGoodStock} btl
+                    </Text>
+                  </View>
+                  <View style={s.compareBox}>
+                    <Text style={s.compareSub}>Botol Rusak</Text>
+                    <Text style={s.compareVal}>{verifyTarget.submittedDamagedStock} btl</Text>
+                  </View>
+                </View>
+              </View>
+
+              <Text style={s.label}>Catatan Selisih (wajib jika Catat Selisih)</Text>
+              <TextInput
+                style={s.input}
+                value={discrepancyNote}
+                onChangeText={setDiscrepancyNote}
+                placeholder="Contoh: Uang kurang Rp10.000"
+              />
+
+              <View style={s.modalActions}>
+                <Pressable
+                  onPress={() => void handleOwnerVerify(false)}
+                  disabled={submitting}
+                  style={s.btnDanger}
+                >
+                  <Text style={s.btnDangerText}>Catat Selisih</Text>
                 </Pressable>
-                <Pressable style={s.btnRed} onPress={() => handleConfirm(item.id, false)} disabled={busy}>
-                  <Text style={s.btnText}>Catat Selisih</Text>
+                <Pressable
+                  onPress={() => void handleOwnerVerify(true)}
+                  disabled={submitting}
+                  style={s.btnSuccess}
+                >
+                  <Text style={s.btnPrimaryText}>Konfirmasi Setoran</Text>
                 </Pressable>
               </View>
-            )}
-          </View>
-        )}
-      />
-    </View>
+              <Pressable onPress={() => setVerifyTarget(null)} style={s.closeBtn}>
+                <Text style={s.closeBtnText}>Batal</Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+      </FormSheetModal>
+
+      {isOwner ? <OwnerBottomNav active="setoran" /> : <SalesBottomNav active="setoran" />}
+    </ScreenFrame>
   );
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F8F6F1" },
-  center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  header: {
+  listContent: {
+    padding: 16,
+    paddingBottom: 28,
+    gap: 12,
+  },
+  headerBlock: {
+    gap: 12,
+    marginBottom: 4,
+  },
+  heroBlueCard: {
+    backgroundColor: C.primary,
+    borderRadius: 20,
+    padding: 18,
+  },
+  heroLabel: {
+    color: "rgba(255,255,255,0.85)",
+    fontSize: 13,
+    fontFamily: FontFamily.bodyMedium,
+  },
+  heroValue: {
+    color: C.onPrimary,
+    fontSize: 26,
+    fontFamily: FontFamily.headingExtraBold,
+    fontVariant: ["tabular-nums"],
+    marginTop: 2,
+  },
+  heroSub: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    marginTop: 2,
+  },
+  heroBottleTile: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: C.primaryContainer,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  filterScroll: {
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  filterChipActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  filterText: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingSemiBold,
+    color: C.muted,
+  },
+  filterTextActive: {
+    color: C.onPrimary,
+  },
+  formCard: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 10,
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  rekapRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    padding: 16,
-    backgroundColor: "#3D1700",
+    gap: 12,
   },
-  backText: { color: "#FFF", fontWeight: "700" },
-  headerTitle: { color: "#FFF", fontWeight: "800", fontSize: 16 },
-  list: { padding: 14, paddingBottom: 36 },
-  box: { backgroundColor: "#FFF", padding: 14, borderRadius: 12, marginBottom: 12, gap: 8 },
-  boxTitle: { fontWeight: "800", color: "#3D1700", fontSize: 15 },
-  meta: { fontSize: 12, color: "#5C4B40" },
-  input: { backgroundColor: "#FFF", borderWidth: 1, borderColor: "#DDD", borderRadius: 8, padding: 10 },
-  row: { flexDirection: "row", gap: 8 },
-  half: { flex: 1 },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  btnPrimary: { backgroundColor: "#3D1700", padding: 12, borderRadius: 8, alignItems: "center" },
-  btnGreen: { flex: 1, backgroundColor: "#1E7D44", padding: 10, borderRadius: 8, alignItems: "center" },
-  btnRed: { flex: 1, backgroundColor: "#B42318", padding: 10, borderRadius: 8, alignItems: "center" },
-  btnText: { color: "#FFF", fontWeight: "800", fontSize: 12 },
-  card: { backgroundColor: "#FFF", padding: 12, borderRadius: 10, marginBottom: 10, gap: 4 },
-  cardTitle: { fontWeight: "800", color: "#3D1700" },
-  statusBadge: { fontWeight: "800", fontSize: 11, color: "#C87D20" },
-  noteText: { fontSize: 12, color: "#B42318", fontWeight: "600" },
+  rekapLabel: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+  },
+  rekapVal: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    fontVariant: ["tabular-nums"],
+  },
+  divider: {
+    height: 1,
+    backgroundColor: C.divider,
+    marginVertical: 2,
+  },
+  label: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  input: {
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.onSurface,
+  },
+  twoCol: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  btnPrimary: {
+    backgroundColor: C.primary,
+    borderRadius: 9999,
+    paddingVertical: 14,
+    alignItems: "center",
+    marginTop: 4,
+  },
+  btnPrimaryText: {
+    color: C.onPrimary,
+    fontFamily: FontFamily.headingBold,
+    fontSize: 14,
+  },
+  card: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  cardRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  circleIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  rowBetween: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  meta: {
+    fontSize: 12,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+    fontVariant: ["tabular-nums"],
+  },
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 9999,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
+  },
+  amount: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  verifyHint: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+    marginTop: 2,
+  },
+  emptyBox: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 24,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  emptyText: {
+    color: C.muted,
+    fontSize: 13,
+    fontFamily: FontFamily.bodyRegular,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 480,
+    backgroundColor: C.card,
+    padding: 20,
+    gap: 10,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  compareCard: {
+    gap: 6,
+  },
+  compareTitle: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  compareBox: {
+    flex: 1,
+    backgroundColor: C.surface,
+    borderRadius: 12,
+    padding: 10,
+    gap: 2,
+  },
+  compareSub: {
+    fontSize: 11,
+    fontFamily: FontFamily.bodyRegular,
+    color: C.muted,
+  },
+  compareVal: {
+    fontSize: 14,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  modalActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 6,
+  },
+  btnDanger: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 9999,
+    backgroundColor: C.errorBg,
+    borderWidth: 1,
+    borderColor: C.error,
+    alignItems: "center",
+  },
+  btnDangerText: {
+    color: C.error,
+    fontFamily: FontFamily.headingBold,
+    fontSize: 13,
+  },
+  btnSuccess: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 9999,
+    backgroundColor: C.primary,
+    alignItems: "center",
+  },
+  closeBtn: {
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  closeBtnText: {
+    color: C.muted,
+    fontFamily: FontFamily.headingSemiBold,
+  },
 });
