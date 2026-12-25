@@ -1,11 +1,14 @@
 import * as Crypto from "expo-crypto";
+import { getActiveUserId } from "@/lib/activeUser";
 import { readCache, writeCache } from "@/lib/localStore";
+import { readRemote } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
 import { RequestedDistributionItem } from "@/services/calculationService";
-import { fetchSalesInventory } from "@/services/inventoryService";
-import { uploadPhotoToStorage } from "@/services/mediaService";
-import { queueOfflineOperation } from "@/services/syncService";
+import { getCachedProducts } from "@/services/inventoryService";
+import { applyToNoteDetail, applyToNotes, localItemId, notIncluded, Snapshot } from "@/services/pendingOperations";
+import { loadSnapshot, readActiveQueue, submitOperation, subscribeQueue } from "@/services/syncService";
 import { Note, NoteItem, NotePayment, NoteType, ReturnRecord } from "@/types/domain";
+import type { OperationContext } from "@/types/sync";
 
 export interface NoteWithItems {
   note: Note;
@@ -18,7 +21,14 @@ export interface NoteDetail extends NoteWithItems {
 }
 
 const noteListeners = new Set<(notes: readonly NoteWithItems[]) => void>();
+/** Data server terakhir. Yang ditampilkan ke layar (notesCache) adalah data ini ditambah isi antrean. */
+let notesBase: Snapshot<readonly NoteWithItems[]> | null = null;
 let notesCache: readonly NoteWithItems[] = [];
+const detailBase = new Map<string, Snapshot<NoteDetail>>();
+const NOTHING_LOADED = { data: [], seq: 0 };
+
+const cacheOwner = () => getActiveUserId() ?? "shared";
+const detailCacheKey = (noteId: string) => `note_detail:${noteId}`;
 
 export function subscribeNotes(listener: (notes: readonly NoteWithItems[]) => void): () => void {
   noteListeners.add(listener);
@@ -33,6 +43,20 @@ export function getCachedNotes(): NoteWithItems[] {
     items: entry.items.map((item) => ({ ...item })),
   }));
 }
+
+async function publishNotes(): Promise<NoteWithItems[]> {
+  const base = notesBase ?? NOTHING_LOADED;
+  notesCache = applyToNotes(base.data, notIncluded(await readActiveQueue(), base));
+  const snapshot = getCachedNotes();
+  noteListeners.forEach((fn) => fn(snapshot));
+  return snapshot;
+}
+
+// Layar mengikuti antrean: langsung berubah saat dicatat, lalu diganti data server setelah terkirim.
+subscribeQueue(async (event) => {
+  if (notesBase) await publishNotes();
+  if (event === "server") void fetchNotes().catch(() => {});
+});
 
 export interface OwnerDashboardSummary {
   totalWarehouse: number;
@@ -63,158 +87,188 @@ export async function fetchOwnerDashboardSummary(): Promise<OwnerDashboardSummar
   }
 }
 
-export async function fetchNotes(options?: {
+interface FetchNotesOptions {
   activeConsignmentOnly?: boolean;
   beforeCreatedAt?: string;
   limit?: number;
-}): Promise<NoteWithItems[]> {
+}
+
+async function queryNotes(options?: FetchNotesOptions): Promise<NoteWithItems[]> {
   const limit = options?.limit ?? 100;
-  const cacheKey = options?.activeConsignmentOnly ? "notes_active_consignment" : "notes_recent";
-  const isDefaultPage = !options?.beforeCreatedAt;
+  let query = supabase
+    .from("notes")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
 
-  try {
-    let query = supabase
-      .from("notes")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(limit);
-
-    if (options?.activeConsignmentOnly) {
-      query = query.eq("note_type", "CONSIGNMENT").eq("lifecycle_status", "ACTIVE");
-    }
-    if (options?.beforeCreatedAt) {
-      query = query.lt("created_at", options.beforeCreatedAt);
-    }
-
-    const { data: notesRows, error: notesError } = await query;
-    if (notesError) throw new Error(notesError.message);
-
-    const noteIds = (notesRows ?? []).map((n) => n.id);
-    let itemsRows: any[] = [];
-    if (noteIds.length > 0) {
-      const { data, error: itemsError } = await supabase
-        .from("note_items")
-        .select("*")
-        .in("note_id", noteIds);
-      if (itemsError) throw new Error(itemsError.message);
-      itemsRows = data ?? [];
-    }
-
-    const itemsByNote = new Map<string, NoteItem[]>();
-    for (const row of itemsRows) {
-      const list = itemsByNote.get(row.note_id) ?? [];
-      list.push({
-        id: row.id,
-        noteId: row.note_id,
-        productId: row.product_id,
-        productNameSnapshot: row.product_name_snapshot,
-        qtyInitial: row.qty_initial,
-        qtyPaid: row.qty_paid,
-        qtyWithdrawn: row.qty_withdrawn,
-        qtyDamaged: row.qty_damaged,
-        factoryPriceSnapshot: row.factory_price_snapshot,
-        salesMarginSnapshot: row.sales_margin_snapshot,
-        storePriceSnapshot: row.store_price_snapshot,
-      });
-      itemsByNote.set(row.note_id, list);
-    }
-
-    const mapped: NoteWithItems[] = (notesRows ?? []).map((row) => ({
-      note: {
-        id: row.id,
-        storeId: row.store_id,
-        creatorSalesId: row.creator_sales_id,
-        assignedSalesId: row.assigned_sales_id,
-        noteType: row.note_type,
-        colorStatus: row.color_status,
-        lifecycleStatus: row.lifecycle_status,
-        photoPath: row.photo_path ?? undefined,
-        cancelReason: row.cancel_reason ?? undefined,
-        cancelledBy: row.cancelled_by ?? undefined,
-        cancelledAt: row.cancelled_at ?? undefined,
-        createdAt: row.created_at,
-      },
-      items: itemsByNote.get(row.id) ?? [],
-    }));
-
-    if (isDefaultPage && !options?.activeConsignmentOnly) {
-      notesCache = mapped;
-      void writeCache("shared", cacheKey, mapped).catch(() => {});
-      const snapshot = getCachedNotes();
-      noteListeners.forEach((fn) => fn(snapshot));
-      return snapshot;
-    }
-
-    if (isDefaultPage && options?.activeConsignmentOnly) {
-      void writeCache("shared", cacheKey, mapped).catch(() => {});
-    }
-    return mapped;
-  } catch (err) {
-    if (isDefaultPage) {
-      const cached = await readCache<NoteWithItems[]>("shared", cacheKey).catch(() => null);
-      if (cached) {
-        if (!options?.activeConsignmentOnly) {
-          notesCache = cached;
-          const snapshot = getCachedNotes();
-          noteListeners.forEach((fn) => fn(snapshot));
-          return snapshot;
-        }
-        return cached;
-      }
-    }
-    throw err;
+  if (options?.activeConsignmentOnly) {
+    query = query.eq("note_type", "CONSIGNMENT").eq("lifecycle_status", "ACTIVE");
   }
+  if (options?.beforeCreatedAt) {
+    query = query.lt("created_at", options.beforeCreatedAt);
+  }
+
+  const { data: notesRows, error: notesError } = await query;
+  if (notesError) throw new Error(notesError.message);
+
+  const noteIds = (notesRows ?? []).map((n) => n.id);
+  let itemsRows: any[] = [];
+  if (noteIds.length > 0) {
+    const { data, error: itemsError } = await supabase
+      .from("note_items")
+      .select("*")
+      .in("note_id", noteIds);
+    if (itemsError) throw new Error(itemsError.message);
+    itemsRows = data ?? [];
+  }
+
+  const itemsByNote = new Map<string, NoteItem[]>();
+  for (const row of itemsRows) {
+    const list = itemsByNote.get(row.note_id) ?? [];
+    list.push({
+      id: row.id,
+      noteId: row.note_id,
+      productId: row.product_id,
+      productNameSnapshot: row.product_name_snapshot,
+      qtyInitial: row.qty_initial,
+      qtyPaid: row.qty_paid,
+      qtyWithdrawn: row.qty_withdrawn,
+      qtyDamaged: row.qty_damaged,
+      factoryPriceSnapshot: row.factory_price_snapshot,
+      salesMarginSnapshot: row.sales_margin_snapshot,
+      storePriceSnapshot: row.store_price_snapshot,
+    });
+    itemsByNote.set(row.note_id, list);
+  }
+
+  return (notesRows ?? []).map((row) => ({
+    note: {
+      id: row.id,
+      storeId: row.store_id,
+      creatorSalesId: row.creator_sales_id,
+      assignedSalesId: row.assigned_sales_id,
+      noteType: row.note_type,
+      colorStatus: row.color_status,
+      lifecycleStatus: row.lifecycle_status,
+      photoPath: row.photo_path ?? undefined,
+      cancelReason: row.cancel_reason ?? undefined,
+      cancelledBy: row.cancelled_by ?? undefined,
+      cancelledAt: row.cancelled_at ?? undefined,
+      createdAt: row.created_at,
+    },
+    items: itemsByNote.get(row.id) ?? [],
+  }));
+}
+
+export async function fetchNotes(options?: FetchNotesOptions): Promise<NoteWithItems[]> {
+  if (options?.beforeCreatedAt) {
+    const older = await loadSnapshot(() => readRemote(() => queryNotes(options)));
+    return applyToNotes(older.data, notIncluded(await readActiveQueue(), older), { includeNew: false });
+  }
+
+  const owner = cacheOwner();
+  const activeOnly = options?.activeConsignmentOnly ?? false;
+  const cacheKey = activeOnly ? "notes_active_consignment" : "notes_recent";
+  let base: Snapshot<readonly NoteWithItems[]>;
+  try {
+    base = await loadSnapshot(() => readRemote(() => queryNotes(options)));
+    void writeCache(owner, cacheKey, base).catch(() => {});
+  } catch (err) {
+    const cached = await readCache<Snapshot<NoteWithItems[]>>(owner, cacheKey).catch(() => null);
+    if (!cached && (await readActiveQueue()).length === 0) throw err;
+    base = cached ?? NOTHING_LOADED;
+  }
+
+  if (activeOnly) {
+    return applyToNotes(base.data, notIncluded(await readActiveQueue(), base)).filter(
+      ({ note }) => note.noteType === "CONSIGNMENT" && note.lifecycleStatus === "ACTIVE"
+    );
+  }
+  notesBase = base;
+  return publishNotes();
+}
+
+/** Menyalin harga produk saat ini supaya nota yang belum terkirim menampilkan nilai yang benar. */
+function snapshotItems(
+  noteId: string,
+  noteType: NoteType,
+  requested: readonly RequestedDistributionItem[]
+): NoteItem[] {
+  const products = new Map(getCachedProducts().map((p) => [p.id, p]));
+  return requested.map(({ productId, qty }, index) => {
+    const product = products.get(productId);
+    return {
+      id: localItemId(noteId, index),
+      noteId,
+      productId,
+      productNameSnapshot: product?.name ?? "Produk",
+      qtyInitial: qty,
+      qtyPaid: noteType === "UPFRONT" ? qty : 0,
+      qtyWithdrawn: 0,
+      qtyDamaged: 0,
+      factoryPriceSnapshot: product?.factoryPrice ?? 0,
+      salesMarginSnapshot: product?.salesMargin ?? 0,
+      storePriceSnapshot: product?.storePrice ?? 0,
+    };
+  });
 }
 
 export async function createDistributionNote(input: {
   storeId: string;
   noteType: NoteType;
-  photoPath?: string;
   localPhotoUri?: string;
   items: readonly RequestedDistributionItem[];
-  salesId?: string;
+  salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const noteId = Crypto.randomUUID();
-  const payloadItems = input.items.map((item) => ({
-    product_id: item.productId,
-    qty: item.qty,
-  }));
-
-  const targetPhotoPath = input.photoPath ?? (input.localPhotoUri ? `notes/${noteId}.jpg` : null);
-  const rpcPayload = {
-    p_note_id: noteId,
-    p_store_id: input.storeId,
-    p_note_type: input.noteType,
-    p_photo_path: targetPhotoPath,
-    p_items: payloadItems,
-  };
-
-  try {
-    if (input.localPhotoUri && !input.photoPath) {
-      await uploadPhotoToStorage(input.localPhotoUri, "notes", noteId);
-    }
-    const { error } = await supabase.rpc("create_distribution_note", rpcPayload);
-    if (error) throw new Error(error.message);
-    await Promise.all([fetchNotes(), fetchSalesInventory(input.salesId)]);
-    return { id: noteId, queued: false };
-  } catch (err: any) {
-    if (input.salesId && /network|fetch|timeout|abort/i.test(err?.message || "")) {
-      await queueOfflineOperation({
-        userId: input.salesId,
-        opKind: "CREATE_NOTE",
-        entityId: noteId,
-        payload: rpcPayload,
-        localPhoto: input.localPhotoUri
-          ? { id: noteId, localUri: input.localPhotoUri, folder: "notes", remotePath: `notes/${noteId}.jpg` }
-          : undefined,
-      });
-      return { id: noteId, queued: true };
-    }
-    throw err;
-  }
+  const photoPath = `notes/${noteId}.jpg`;
+  const { queued } = await submitOperation({
+    userId: input.salesId,
+    opKind: "CREATE_NOTE",
+    entityId: noteId,
+    payload: {
+      p_note_id: noteId,
+      p_store_id: input.storeId,
+      p_note_type: input.noteType,
+      p_photo_path: input.localPhotoUri ? photoPath : null,
+      p_items: input.items.map((item) => ({ product_id: item.productId, qty: item.qty })),
+    },
+    context: { noteType: input.noteType, items: snapshotItems(noteId, input.noteType, input.items) },
+    localPhoto: input.localPhotoUri
+      ? { id: noteId, localUri: input.localPhotoUri, folder: "notes", remotePath: photoPath }
+      : undefined,
+  });
+  return { id: noteId, queued };
 }
 
+/** Detail nota: data server jika ada sinyal, selain itu salinan di HP, ditambah isi antrean. */
 export async function fetchNoteDetail(noteId: string): Promise<NoteDetail> {
+  let base: Snapshot<NoteDetail> | null = null;
+  try {
+    base = await loadSnapshot(() => readRemote(() => queryNoteDetail(noteId)));
+    void writeCache(cacheOwner(), detailCacheKey(noteId), base).catch(() => {});
+  } catch (err) {
+    base = await savedDetail(noteId);
+    if (!base) throw err;
+  }
+  detailBase.set(noteId, base);
+  return applyToNoteDetail(base.data, notIncluded(await readActiveQueue(), base));
+}
+
+async function savedDetail(noteId: string): Promise<Snapshot<NoteDetail> | null> {
+  const listed = notesBase?.data.find((entry) => entry.note.id === noteId);
+  const fromList = listed && notesBase ? { data: { ...listed, payments: [], returns: [] }, seq: notesBase.seq } : null;
+  const saved =
+    detailBase.get(noteId) ??
+    (await readCache<Snapshot<NoteDetail>>(cacheOwner(), detailCacheKey(noteId)).catch(() => null));
+  if (saved || fromList) return saved ?? fromList;
+
+  // Nota yang dibuat di HP ini dan belum pernah diambil dari server.
+  const [created] = applyToNotes([], await readActiveQueue()).filter((entry) => entry.note.id === noteId);
+  return created ? { data: { ...created, payments: [], returns: [] }, seq: 0 } : null;
+}
+
+async function queryNoteDetail(noteId: string): Promise<NoteDetail> {
   const [noteRes, itemsRes, paymentsRes, returnsRes] = await Promise.all([
     supabase.from("notes").select("*").eq("id", noteId).single(),
     supabase.from("note_items").select("*").eq("note_id", noteId),
@@ -293,78 +347,61 @@ export async function fetchNoteDetail(noteId: string): Promise<NoteDetail> {
   };
 }
 
+function itemContext(noteId: string, noteItemId: string): OperationContext {
+  const source = detailBase.get(noteId)?.data ?? notesBase?.data.find((entry) => entry.note.id === noteId);
+  return {
+    noteType: source?.note.noteType,
+    item: source?.items.find((item) => item.id === noteItemId),
+  };
+}
+
 export async function recordConsignmentPayment(input: {
   noteId: string;
   noteItemId: string;
   qtyPaid: number;
-  photoPath?: string;
   localPhotoUri?: string;
-  salesId?: string;
+  salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const paymentId = Crypto.randomUUID();
-  const targetPhotoPath = input.photoPath ?? (input.localPhotoUri ? `payments/${paymentId}.jpg` : null);
-  const rpcPayload = {
-    p_payment_id: paymentId,
-    p_note_id: input.noteId,
-    p_note_item_id: input.noteItemId,
-    p_qty_paid: input.qtyPaid,
-    p_photo_path: targetPhotoPath,
-  };
-  try {
-    if (input.localPhotoUri && !input.photoPath) {
-      await uploadPhotoToStorage(input.localPhotoUri, "payments", paymentId);
-    }
-    const { error } = await supabase.rpc("record_consignment_payment", rpcPayload);
-    if (error) throw new Error(error.message);
-    await fetchNotes();
-    return { id: paymentId, queued: false };
-  } catch (err: any) {
-    if (input.salesId && /network|fetch|timeout|abort/i.test(err?.message || "")) {
-      await queueOfflineOperation({
-        userId: input.salesId,
-        opKind: "RECORD_PAYMENT",
-        entityId: paymentId,
-        payload: rpcPayload,
-        localPhoto: input.localPhotoUri
-          ? { id: paymentId, localUri: input.localPhotoUri, folder: "payments", remotePath: `payments/${paymentId}.jpg` }
-          : undefined,
-      });
-      return { id: paymentId, queued: true };
-    }
-    throw err;
-  }
+  const photoPath = `payments/${paymentId}.jpg`;
+  const { queued } = await submitOperation({
+    userId: input.salesId,
+    opKind: "RECORD_PAYMENT",
+    entityId: paymentId,
+    payload: {
+      p_payment_id: paymentId,
+      p_note_id: input.noteId,
+      p_note_item_id: input.noteItemId,
+      p_qty_paid: input.qtyPaid,
+      p_photo_path: input.localPhotoUri ? photoPath : null,
+    },
+    context: itemContext(input.noteId, input.noteItemId),
+    localPhoto: input.localPhotoUri
+      ? { id: paymentId, localUri: input.localPhotoUri, folder: "payments", remotePath: photoPath }
+      : undefined,
+  });
+  return { id: paymentId, queued };
 }
 
 export async function withdrawConsignmentStock(input: {
   noteId: string;
   noteItemId: string;
   qty: number;
-  salesId?: string;
+  salesId: string;
 }): Promise<{ queued: boolean }> {
   const withdrawId = Crypto.randomUUID();
-  const rpcPayload = {
-    p_note_id: input.noteId,
-    p_note_item_id: input.noteItemId,
-    p_qty: input.qty,
-    p_withdraw_id: withdrawId,
-  };
-  try {
-    const { error } = await supabase.rpc("withdraw_consignment_stock", rpcPayload);
-    if (error) throw new Error(error.message);
-    await Promise.all([fetchNotes(), fetchSalesInventory(input.salesId)]);
-    return { queued: false };
-  } catch (err: any) {
-    if (input.salesId && /network|fetch|timeout|abort/i.test(err?.message || "")) {
-      await queueOfflineOperation({
-        userId: input.salesId,
-        opKind: "WITHDRAW_CONSIGNMENT",
-        entityId: withdrawId,
-        payload: rpcPayload,
-      });
-      return { queued: true };
-    }
-    throw err;
-  }
+  return submitOperation({
+    userId: input.salesId,
+    opKind: "WITHDRAW_CONSIGNMENT",
+    entityId: withdrawId,
+    payload: {
+      p_note_id: input.noteId,
+      p_note_item_id: input.noteItemId,
+      p_qty: input.qty,
+      p_withdraw_id: withdrawId,
+    },
+    context: itemContext(input.noteId, input.noteItemId),
+  });
 }
 
 export async function recordReturn(input: {
@@ -372,41 +409,27 @@ export async function recordReturn(input: {
   noteItemId: string;
   qty: number;
   reason: string;
-  photoPath?: string;
   localPhotoUri?: string;
-  salesId?: string;
+  salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const returnId = Crypto.randomUUID();
-  const targetPhotoPath = input.photoPath ?? (input.localPhotoUri ? `returns/${returnId}.jpg` : null);
-  const rpcPayload = {
-    p_return_id: returnId,
-    p_note_id: input.noteId,
-    p_note_item_id: input.noteItemId,
-    p_qty: input.qty,
-    p_reason: input.reason,
-    p_photo_path: targetPhotoPath,
-  };
-  try {
-    if (input.localPhotoUri && !input.photoPath) {
-      await uploadPhotoToStorage(input.localPhotoUri, "returns", returnId);
-    }
-    const { error } = await supabase.rpc("record_return", rpcPayload);
-    if (error) throw new Error(error.message);
-    await Promise.all([fetchNotes(), fetchSalesInventory(input.salesId)]);
-    return { id: returnId, queued: false };
-  } catch (err: any) {
-    if (input.salesId && /network|fetch|timeout|abort/i.test(err?.message || "")) {
-      await queueOfflineOperation({
-        userId: input.salesId,
-        opKind: "RECORD_RETURN",
-        entityId: returnId,
-        payload: rpcPayload,
-        localPhoto: input.localPhotoUri
-          ? { id: returnId, localUri: input.localPhotoUri, folder: "returns", remotePath: `returns/${returnId}.jpg` }
-          : undefined,
-      });
-      return { id: returnId, queued: true };
-    }
-    throw err;
-  }
+  const photoPath = `returns/${returnId}.jpg`;
+  const { queued } = await submitOperation({
+    userId: input.salesId,
+    opKind: "RECORD_RETURN",
+    entityId: returnId,
+    payload: {
+      p_return_id: returnId,
+      p_note_id: input.noteId,
+      p_note_item_id: input.noteItemId,
+      p_qty: input.qty,
+      p_reason: input.reason,
+      p_photo_path: input.localPhotoUri ? photoPath : null,
+    },
+    context: itemContext(input.noteId, input.noteItemId),
+    localPhoto: input.localPhotoUri
+      ? { id: returnId, localUri: input.localPhotoUri, folder: "returns", remotePath: photoPath }
+      : undefined,
+  });
+  return { id: returnId, queued };
 }

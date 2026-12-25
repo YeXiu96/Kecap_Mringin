@@ -20,6 +20,7 @@ import {
   ScreenFrame,
   SheetBody,
 } from "@/components/wireframe-shell";
+import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { calculateExpectedSettlement, reconcileCashFormula } from "@/services/calculationService";
@@ -130,7 +131,7 @@ export default function SettlementsScreen() {
     if (!profile) return;
     setSubmitting(true);
     try {
-      await submitDailySettlement({
+      const res = await submitDailySettlement({
         submittedCash: Number(cashInput) || 0,
         submittedGoodStock: Number(goodInput) || 0,
         submittedDamagedStock: Number(damagedInput) || 0,
@@ -139,7 +140,12 @@ export default function SettlementsScreen() {
       });
       setNoteInput("");
       await loadData();
-      showMsg("Setoran Terkirim", "Laporan setoran harian menunggu verifikasi Owner.");
+      showMsg(
+        res.queued ? "Tersimpan di HP" : "Setoran Terkirim",
+        res.queued
+          ? "Setoran belum terkirim ke Owner dan akan dikirim otomatis saat ada sinyal."
+          : "Laporan setoran harian menunggu verifikasi Owner."
+      );
     } catch (err: any) {
       showMsg("Gagal Mengirim Setoran", err?.message || "Terjadi kesalahan.");
     } finally {
@@ -349,6 +355,7 @@ export default function SettlementsScreen() {
                         ? `${formatShortDate(item.createdAt)} ${formatShortTime(item.createdAt)} • Sisa ${item.submittedGoodStock} • Rusak ${item.submittedDamagedStock}`
                         : `Dicatat pukul ${formatShortTime(item.createdAt)} • Sisa ${item.submittedGoodStock} • Rusak ${item.submittedDamagedStock}`}
                     </Text>
+                    <SyncTag state={item.syncState} />
 
                     <View style={s.rowBetween}>
                       <Text style={s.meta}>Disetor / Seharusnya</Text>

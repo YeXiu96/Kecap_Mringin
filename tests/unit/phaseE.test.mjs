@@ -37,6 +37,9 @@ let rejectNextRpc = false;
 
 const mediaStub = path.join(tempDir, "mediaStub.js");
 const supabaseStub = path.join(tempDir, "supabaseStub.js");
+const networkStub = path.join(tempDir, "networkStub.js");
+
+fs.writeFileSync(networkStub, "export const getNetworkStateAsync = async () => ({ isConnected: true });");
 
 fs.writeFileSync(
   mediaStub,
@@ -60,15 +63,19 @@ fs.writeFileSync(
         return { data: { session: { user: { id: "sales-1" }, access_token: "tok" } }, error: null };
       }
     },
-    async rpc(name, payload) {
-      if (!globalThis.__TEST_HOOKS__.isOnline()) {
-        return { error: { message: "Network request failed" } };
-      }
-      if (globalThis.__TEST_HOOKS__.shouldReject()) {
-        return { error: { message: "Jumlah botol dibayar melebihi sisa titipan." } };
-      }
-      globalThis.__TEST_HOOKS__.rpcCalls.push({ name, payload });
-      return { error: null };
+    rpc(name, payload) {
+      const respond = () => {
+        if (!globalThis.__TEST_HOOKS__.isOnline()) {
+          return { status: 0, error: { message: "Network request failed" } };
+        }
+        if (globalThis.__TEST_HOOKS__.shouldReject()) {
+          return { status: 400, error: { message: "Jumlah botol dibayar melebihi sisa titipan." } };
+        }
+        globalThis.__TEST_HOOKS__.rpcCalls.push({ name, payload });
+        return { status: 200, error: null };
+      };
+      const request = { setHeader: () => request, abortSignal: async () => respond() };
+      return request;
     }
   };
 `
@@ -95,6 +102,7 @@ await build({
     "@/lib/localStore": path.join(root, "src/lib/localStore.web.ts"),
     "@/lib/supabase": supabaseStub,
     "@/services/mediaService": mediaStub,
+    "expo-network": networkStub,
     "@": path.join(root, "src"),
   },
 });
@@ -111,7 +119,7 @@ async function test(name, fn) {
 
 await test("Saat offline, foto dan nota disimpan di media_queue & outbox lalu ditunda tanpa hilang", async () => {
   networkOnline = false;
-  await sync.queueOfflineOperation({
+  const submitted = await sync.submitOperation({
     userId: "sales-1",
     opKind: "CREATE_NOTE",
     entityId: "note-uuid-1",
@@ -123,6 +131,8 @@ await test("Saat offline, foto dan nota disimpan di media_queue & outbox lalu di
       remotePath: "notes/note-uuid-1.jpg",
     },
   });
+
+  assert.equal(submitted.queued, true);
 
   const res = await sync.syncAll("sales-1");
   assert.equal(res, "offline");
@@ -148,14 +158,15 @@ await test("Saat jaringan pulih, media_queue diupload lebih dulu sebelum outbox 
 });
 
 await test("Penolakan permanen server menandai outbox sebagai failed tanpa menghentikan antrean lain", async () => {
-  networkOnline = true;
-  rejectNextRpc = true;
-  await sync.queueOfflineOperation({
+  networkOnline = false;
+  await sync.submitOperation({
     userId: "sales-1",
     opKind: "RECORD_PAYMENT",
     entityId: "pay-uuid-1",
     payload: { p_payment_id: "pay-uuid-1" },
   });
+  networkOnline = true;
+  rejectNextRpc = true;
   await sync.syncAll("sales-1");
   const status = await sync.getSyncStatus("sales-1");
   assert.equal(status.failedOutbox, 1);

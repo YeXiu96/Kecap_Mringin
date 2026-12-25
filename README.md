@@ -83,8 +83,11 @@ npx expo start --web    # Langsung jalankan versi Web
 
 ## Perilaku Offline & Sinkronisasi
 
-- Daftar produk, stok bawaan, toko, nota, dan setoran disimpan di cache lokal agar tetap terbaca saat perangkat kehilangan sinyal.
-- Jika koneksi terputus saat mengambil/mengembalikan barang, membuat nota, mencatat pembayaran/penarikan/retur, atau mengirim setoran, transaksi beserta foto masuk ke antrean offline dan otomatis dikirim berurutan saat jaringan kembali atau aplikasi dibuka kembali.
+- Daftar produk, stok bawaan, toko, nota, setoran, dan profil disimpan di HP agar aplikasi tetap bisa dibuka dan dibaca tanpa sinyal.
+- Setiap transaksi (pickup, nota, pembayaran, penarikan, retur, setoran) **disimpan dulu ke antrean SQLite, baru dikirim**. Karena itu transaksi tidak hilang walaupun aplikasi mati saat mengirim. Pengiriman berurutan dan memakai id unik, sehingga percobaan ulang tidak mencatat dua kali.
+- Transaksi yang belum terkirim langsung dihitung di layar (stok, sisa titipan, setoran) dan diberi tanda **Menunggu kirim**.
+- Gangguan jaringan, error server, dan sesi yang habis dicoba ulang otomatis (jeda 5–60 detik). Yang ditolak aturan bisnis diberi tanda **Gagal kirim** beserta alasannya.
+- Pembayaran, penarikan, dan retur hanya bisa dicatat pada nota yang sudah terkirim. Pembatalan nota dan penambahan toko membutuhkan sinyal.
 - Anda bisa memicu sinkronisasi manual kapan saja dari **Pengaturan → Sinkronkan Sekarang**.
 
 ## Pemecahan Masalah
@@ -100,6 +103,7 @@ npx expo start --web    # Langsung jalankan versi Web
 npx tsc --noEmit        # Pemeriksaan tipe TypeScript
 npx eslint src/         # Pemeriksaan lint ESLint
 npm run test:unit       # Menjalankan 22 unit test aturan bisnis & offline sync
+npm run test:nota       # Menguji antrean nota dengan gangguan jaringan pada supabase_schema.sql asli
 ```
 
 Kontrak visual dan tipografi (**Wireframe Material Design 3** — `Poppins` + Google Material Icons) didokumentasikan di [`DESIGN.md`](./DESIGN.md).

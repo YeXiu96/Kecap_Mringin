@@ -1,8 +1,10 @@
 import * as SQLite from "expo-sqlite";
+import type { OperationContext } from "@/types/sync";
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
-export type QueueState = "pending" | "failed";
+/** "sent" disimpan sementara, karena salinan data server di HP mungkin belum memuatnya. */
+export type QueueState = "pending" | "failed" | "sent";
 export type MediaQueueState = "pending" | "uploaded" | "failed";
 
 export type OutboxOpKind =
@@ -20,9 +22,17 @@ export interface OutboxRecord {
   opKind: OutboxOpKind;
   entityId: string;
   payload: Record<string, unknown>;
+  context?: OperationContext;
   state: QueueState;
   errorMessage?: string;
   createdAt: string;
+}
+
+export interface NewOutboxEntry {
+  opKind: OutboxOpKind;
+  entityId: string;
+  payload: Record<string, unknown>;
+  context?: OperationContext;
 }
 
 export interface MediaQueueRecord {
@@ -72,7 +82,16 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
           created_at TEXT NOT NULL
         );
       `);
-      await db.execAsync(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+      await db.execAsync("PRAGMA user_version = 1;");
+    });
+  }
+
+  if (currentVersion < 2) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync("ALTER TABLE outbox ADD COLUMN context TEXT;");
+      // Format salinan data berubah; isinya diambil ulang dari server.
+      await db.execAsync("DELETE FROM kv_cache;");
+      await db.execAsync("PRAGMA user_version = 2;");
     });
   }
 }
@@ -114,15 +133,48 @@ export async function readCache<T>(owner: string, key: string): Promise<T | null
   return row ? (JSON.parse(row.data) as T) : null;
 }
 
-export async function enqueueOutbox(
+let lastWrite: Promise<unknown> = Promise.resolve();
+
+/** Transaksi dijalankan bergantian karena semua layar memakai koneksi SQLite yang sama. */
+function inTransaction<T>(work: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+  const write = lastWrite.then(async () => {
+    const db = await openDatabase();
+    let result: T;
+    await db.withTransactionAsync(async () => {
+      result = await work(db);
+    });
+    return result!;
+  });
+  lastWrite = write.catch(() => {});
+  return write;
+}
+
+/** Menyimpan perubahan beserta fotonya sekaligus: tersimpan keduanya atau tidak sama sekali. */
+export function enqueueOperation(
   owner: string,
-  entry: { opKind: OutboxOpKind; entityId: string; payload: Record<string, unknown> }
+  entry: NewOutboxEntry,
+  media?: Omit<MediaQueueRecord, "owner" | "state" | "createdAt">
 ): Promise<void> {
-  const db = await openDatabase();
-  await db.runAsync(
-    "INSERT INTO outbox (owner, op_kind, entity_id, payload, state, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
-    [owner, entry.opKind, entry.entityId, JSON.stringify(entry.payload), new Date().toISOString()]
-  );
+  return inTransaction(async (db) => {
+    const now = new Date().toISOString();
+    if (media) {
+      await db.runAsync(
+        "INSERT OR REPLACE INTO media_queue (id, owner, local_uri, folder, remote_path, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+        [media.id, owner, media.localUri, media.folder, media.remotePath, now]
+      );
+    }
+    await db.runAsync(
+      "INSERT INTO outbox (owner, op_kind, entity_id, payload, context, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+      [
+        owner,
+        entry.opKind,
+        entry.entityId,
+        JSON.stringify(entry.payload),
+        entry.context ? JSON.stringify(entry.context) : null,
+        now,
+      ]
+    );
+  });
 }
 
 export async function readOutbox(owner: string): Promise<OutboxRecord[]> {
@@ -133,6 +185,7 @@ export async function readOutbox(owner: string): Promise<OutboxRecord[]> {
     op_kind: OutboxOpKind;
     entity_id: string;
     payload: string;
+    context: string | null;
     state: QueueState;
     error_message: string | null;
     created_at: string;
@@ -144,18 +197,23 @@ export async function readOutbox(owner: string): Promise<OutboxRecord[]> {
     opKind: r.op_kind,
     entityId: r.entity_id,
     payload: JSON.parse(r.payload),
+    context: r.context ? (JSON.parse(r.context) as OperationContext) : undefined,
     state: r.state,
     errorMessage: r.error_message ?? undefined,
     createdAt: r.created_at,
   }));
 }
 
-export async function removeOutboxEntry(seq: number): Promise<void> {
+export async function removeOutboxEntry({ seq }: Pick<OutboxRecord, "owner" | "seq">): Promise<void> {
   const db = await openDatabase();
   await db.runAsync("DELETE FROM outbox WHERE seq = ?", [seq]);
 }
 
-export async function markOutboxState(seq: number, state: QueueState, errorMessage?: string): Promise<void> {
+export async function markOutboxState(
+  { seq }: Pick<OutboxRecord, "owner" | "seq">,
+  state: QueueState,
+  errorMessage?: string
+): Promise<void> {
   const db = await openDatabase();
   await db.runAsync("UPDATE outbox SET state = ?, error_message = ? WHERE seq = ?", [
     state,
@@ -164,19 +222,22 @@ export async function markOutboxState(seq: number, state: QueueState, errorMessa
   ]);
 }
 
-export async function resetFailedOutbox(owner: string): Promise<void> {
-  const db = await openDatabase();
-  await db.runAsync("UPDATE outbox SET state = 'pending', error_message = NULL WHERE owner = ? AND state = 'failed'", [
-    owner,
-  ]);
+/** Entri gagal dicoba lagi di urutan paling belakang, dengan nomor antrean baru. */
+export function resetFailedOutbox(owner: string): Promise<void> {
+  return inTransaction(async (db) => {
+    await db.runAsync(
+      `INSERT INTO outbox (owner, op_kind, entity_id, payload, context, state, created_at)
+       SELECT owner, op_kind, entity_id, payload, context, 'pending', created_at
+       FROM outbox WHERE owner = ? AND state = 'failed' ORDER BY seq`,
+      [owner]
+    );
+    await db.runAsync("DELETE FROM outbox WHERE owner = ? AND state = 'failed'", [owner]);
+  });
 }
 
-export async function enqueueMedia(entry: Omit<MediaQueueRecord, "state" | "createdAt">): Promise<void> {
+export async function pruneSentOutbox(owner: string, createdBefore: string): Promise<void> {
   const db = await openDatabase();
-  await db.runAsync(
-    "INSERT OR REPLACE INTO media_queue (id, owner, local_uri, folder, remote_path, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-    [entry.id, entry.owner, entry.localUri, entry.folder, entry.remotePath, new Date().toISOString()]
-  );
+  await db.runAsync("DELETE FROM outbox WHERE owner = ? AND state = 'sent' AND created_at < ?", [owner, createdBefore]);
 }
 
 export async function readPendingMedia(owner: string): Promise<MediaQueueRecord[]> {

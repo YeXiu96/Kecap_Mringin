@@ -127,9 +127,9 @@ export default function SalesPickupScreen() {
 
       setQty(1);
       showMsg(
-        res.queued ? "Disimpan Offline" : "Berhasil",
+        res.queued ? "Tersimpan di HP" : "Berhasil",
         res.queued
-          ? `Permintaan ${mode === "pickup" ? "ambil" : "kembalikan"} ${effectiveQty} botol ${selectedProduct.name} masuk antrean offline.`
+          ? `${mode === "pickup" ? "Pengambilan" : "Pengembalian"} ${effectiveQty} botol ${selectedProduct.name} belum terkirim dan akan dikirim otomatis saat ada sinyal.`
           : `${mode === "pickup" ? "Berhasil mengambil" : "Berhasil mengembalikan"} ${effectiveQty} botol ${selectedProduct.name}.`
       );
     } catch (err: any) {

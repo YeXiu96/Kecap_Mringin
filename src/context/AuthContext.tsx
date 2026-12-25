@@ -1,6 +1,9 @@
 import { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { setActiveUserId } from "@/lib/activeUser";
+import { readCache, writeCache } from "@/lib/localStore";
+import { isDeviceOffline, readRemote } from "@/lib/network";
+import { readStoredSession, supabase } from "@/lib/supabase";
 import { Profile } from "@/types/domain";
 
 interface AuthContextType {
@@ -15,26 +18,42 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** Profil disalin ke HP agar aplikasi tetap bisa dipakai saat dibuka tanpa sinyal. */
 async function fetchUserProfile(userId: string): Promise<Profile | null> {
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("id, full_name, role, is_active, created_at")
-    .eq("id", userId)
-    .maybeSingle();
+  try {
+    const profile = await readRemote(async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, role, is_active, created_at")
+        .eq("id", userId)
+        .maybeSingle();
 
-  if (error) {
-    console.warn("Gagal memuat profil role:", error.message);
-    return null;
+      if (error) throw new Error(error.message);
+      if (!data) return null;
+      const loaded: Profile = {
+        id: data.id,
+        fullName: data.full_name,
+        role: data.role === "owner" ? "owner" : "sales",
+        isActive: Boolean(data.is_active),
+        createdAt: data.created_at,
+      };
+      return loaded;
+    });
+    void writeCache(userId, "profile", profile).catch(() => {});
+    return profile;
+  } catch (err: any) {
+    console.warn("Profil dibaca dari HP:", err?.message);
+    return readCache<Profile>(userId, "profile").catch(() => null);
   }
-  if (!data) return null;
+}
 
-  return {
-    id: data.id,
-    fullName: data.full_name,
-    role: data.role === "owner" ? "owner" : "sales",
-    isActive: Boolean(data.is_active),
-    createdAt: data.created_at,
-  };
+/** Saat offline, sesi yang tokennya sudah habis tetap dipakai; token diperbarui begitu ada sinyal. */
+async function restoreSession(): Promise<Session | null> {
+  if (await isDeviceOffline()) return readStoredSession();
+  const { data, error } = await supabase.auth.getSession();
+  if (!error) return data.session;
+  console.warn("Gagal memulihkan sesi:", error.message);
+  return readStoredSession();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -45,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [lastEvent, setLastEvent] = useState<AuthChangeEvent | null>(null);
 
   const loadProfileForSession = useCallback(async (nextSession: Session | null) => {
+    setActiveUserId(nextSession?.user?.id ?? null);
     if (!nextSession?.user?.id) {
       setProfile(null);
       return;
@@ -61,9 +81,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
 
     // 1) REHIDRASI: saat aplikasi dibuka, baca sesi tersimpan di SecureStore
-    supabase.auth.getSession().then(async ({ data: { session: initialSession }, error }) => {
+    void restoreSession().then(async (initialSession) => {
       if (!mounted) return;
-      if (error) console.warn("Gagal memulihkan sesi:", error.message);
       setSession(initialSession);
       setUser(initialSession?.user ?? null);
       await loadProfileForSession(initialSession);
@@ -72,6 +91,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // 2) LANGGANAN REAL-TIME: dipanggil setiap login, logout, atau token diperbarui
     const { data: authListener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      // Sesi awal ditangani restoreSession; event ini bernilai kosong bila token habis saat offline.
+      if (event === "INITIAL_SESSION") return;
       setLastEvent(event);
       setSession(nextSession);
       setUser(nextSession?.user ?? null);

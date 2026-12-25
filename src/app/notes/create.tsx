@@ -126,9 +126,9 @@ export default function CreateDistributionNoteScreen() {
       });
 
       showMsg(
-        res.queued ? "Disimpan Offline" : "Nota Berhasil Dibuat",
+        res.queued ? "Tersimpan di HP" : "Nota Berhasil Dibuat",
         res.queued
-          ? "Nota dan foto tersimpan aman di antrean offline dan akan otomatis terkirim saat online."
+          ? "Nota belum terkirim dan akan dikirim otomatis saat ada sinyal. Tidak perlu input ulang."
           : `Nota ${noteType === "UPFRONT" ? "Putih (Bayar di Awal)" : "Merah (Titip Jual)"} berhasil dicatat.`,
         () => router.replace("/notes")
       );

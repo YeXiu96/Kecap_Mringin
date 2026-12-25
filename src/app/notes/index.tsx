@@ -9,6 +9,7 @@ import {
   ScreenFrame,
   SheetBody,
 } from "@/components/wireframe-shell";
+import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { calculateRemainingConsignment } from "@/services/domainRules";
@@ -269,6 +270,7 @@ export default function NotesListScreen() {
                     <Text style={s.dateText}>
                       {formatShortDate(item.note.createdAt)} • {isUpfront ? "Bayar di Awal" : "Titip Jual"}
                     </Text>
+                    <SyncTag state={item.note.syncState} />
 
                     <View style={[s.rowBetween, { marginTop: 4 }]}>
                       <View style={s.qtyRow}>

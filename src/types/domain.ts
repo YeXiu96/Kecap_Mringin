@@ -1,3 +1,5 @@
+import type { SyncState } from "@/types/sync";
+
 export type UserRole = "owner" | "sales";
 
 export interface Profile {
@@ -56,6 +58,9 @@ export interface Note {
   cancelledBy?: string;
   cancelledAt?: string;
   createdAt: string;
+  /** Hanya di HP: ada perubahan yang belum sampai ke server. */
+  syncState?: SyncState;
+  syncError?: string;
 }
 
 export interface NoteItem {
@@ -85,6 +90,7 @@ export interface NotePayment {
   photoPath?: string;
   paidAt: string;
   createdAt: string;
+  syncState?: SyncState;
 }
 
 export type ReturnResolution = "REPLACE_GOOD" | "PRODUCTION_LOSS";
@@ -100,6 +106,7 @@ export interface ReturnRecord {
   resolution: ReturnResolution;
   photoPath?: string;
   createdAt: string;
+  syncState?: SyncState;
 }
 
 export type SettlementStatus = "PENDING" | "CONFIRMED" | "DISCREPANCY";
@@ -117,6 +124,7 @@ export interface Settlement {
   status: SettlementStatus;
   confirmedBy?: string;
   createdAt: string;
+  syncState?: SyncState;
 }
 
 export type StockMovementType =

@@ -37,23 +37,32 @@ export async function pickCompressedPhoto(useCamera: boolean): Promise<string | 
   return manipulated.uri;
 }
 
+/** Berkas yang hilang juga dilaporkan fetch sebagai error jaringan, jadi dibedakan agar tidak dicoba terus. */
+async function readLocalPhoto(localUri: string): Promise<ArrayBuffer | Blob> {
+  try {
+    const response = await fetch(localUri);
+    return typeof response.arrayBuffer === "function" ? await response.arrayBuffer() : await response.blob();
+  } catch {
+    throw Object.assign(new Error("Berkas foto tidak ditemukan di HP."), { status: 410 });
+  }
+}
+
 export async function uploadPhotoToStorage(
   localUri: string,
   folder: "notes" | "payments" | "returns",
   recordId: string
 ): Promise<string> {
-  const response = await fetch(localUri);
-  const body =
-    typeof response.arrayBuffer === "function"
-      ? await response.arrayBuffer()
-      : await response.blob();
+  const body = await readLocalPhoto(localUri);
   const path = `${folder}/${recordId}.jpg`;
 
   const { error } = await supabase.storage
     .from("mringin-media")
     .upload(path, body, { contentType: "image/jpeg", upsert: true });
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    const { status } = error as { status?: number };
+    throw Object.assign(new Error(error.message), { status });
+  }
   signedUrlCache.delete(path);
   return path;
 }

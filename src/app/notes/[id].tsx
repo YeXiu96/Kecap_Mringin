@@ -10,9 +10,10 @@ import {
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
 import { BlueHeader, FormSheetModal, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
+import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -26,9 +27,12 @@ import {
   NoteDetail,
   recordConsignmentPayment,
   recordReturn,
+  subscribeNotes,
   withdrawConsignmentStock,
 } from "@/services/noteService";
+import { isLocalItem } from "@/services/pendingOperations";
 import { cancelNote } from "@/services/settlementService";
+import { discardFailedOperations } from "@/services/syncService";
 import { NoteItem } from "@/types/domain";
 
 const C = WireframeTheme.colors;
@@ -89,6 +93,7 @@ export default function NoteDetailScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadDetail();
+      return subscribeNotes(() => void loadDetail());
     }, [loadDetail])
   );
 
@@ -143,9 +148,9 @@ export default function NoteDetailScreen() {
         setModalKind(null);
         await loadDetail();
         showMsg(
-          res.queued ? "Disimpan Offline" : "Penjualan Tercatat",
+          res.queued ? "Tersimpan di HP" : "Penjualan Tercatat",
           res.queued
-            ? "Pembayaran dan foto nota putih masuk antrean offline."
+            ? "Pembayaran sudah dihitung di nota dan akan dikirim otomatis saat ada sinyal. Tidak perlu input ulang."
             : "Pembayaran berhasil dicatat. Nota berubah Putih dengan pembaruan sisa."
         );
       } else if (modalKind === "withdraw") {
@@ -157,7 +162,7 @@ export default function NoteDetailScreen() {
         });
         setModalKind(null);
         await loadDetail();
-        showMsg(res.queued ? "Disimpan Offline" : "Berhasil", `${qty} botol ditarik ke stok layak sales.`);
+        showMsg(res.queued ? "Tersimpan di HP" : "Berhasil", `${qty} botol ditarik ke stok layak sales.`);
       } else if (modalKind === "return") {
         if (!reasonInput.trim()) {
           showMsg("Validasi", "Alasan retur wajib diisi.");
@@ -173,7 +178,7 @@ export default function NoteDetailScreen() {
         });
         setModalKind(null);
         await loadDetail();
-        showMsg(res.queued ? "Disimpan Offline" : "Retur Tercatat", "Retur barang cacat berhasil disimpan.");
+        showMsg(res.queued ? "Tersimpan di HP" : "Retur Tercatat", "Retur barang cacat berhasil disimpan.");
       }
     } catch (err: any) {
       showMsg("Gagal", err?.message || "Terjadi kesalahan.");
@@ -188,8 +193,10 @@ export default function NoteDetailScreen() {
         <BlueHeader title="Detail Nota" showBack />
         <SheetBody>
           <View style={s.center}>
-            <ActivityIndicator size="large" color={C.primary} />
-            <Text style={s.meta}>Memuat detail nota...</Text>
+            {loading ? <ActivityIndicator size="large" color={C.primary} /> : null}
+            <Text style={s.meta}>
+              {loading ? "Memuat detail nota..." : "Detail nota ini belum tersimpan di HP. Buka lagi saat ada sinyal."}
+            </Text>
           </View>
         </SheetBody>
       </ScreenFrame>
@@ -211,7 +218,15 @@ export default function NoteDetailScreen() {
 
   const canPay = canAddNotePayment(profile, note) && totalRemaining > 0;
   const hasPaymentsOrSettlement = payments.length > 0;
-  const canCancel = canCancelNote(profile, note, hasPaymentsOrSettlement);
+  const canCancel = !note.syncState && canCancelNote(profile, note, hasPaymentsOrSettlement);
+  const isUnsentNote = items.some(isLocalItem);
+
+  const handleDiscardFailed = async () => {
+    if (!profile) return;
+    await discardFailedOperations(profile.id, note.id);
+    if (isUnsentNote) router.replace("/notes");
+    else await loadDetail();
+  };
 
   return (
     <ScreenFrame>
@@ -266,6 +281,28 @@ export default function NoteDetailScreen() {
               </View>
             </View>
           </View>
+
+          {note.syncState ? (
+            <View style={s.card}>
+              <SyncTag state={note.syncState} />
+              {note.syncState === "failed" ? (
+                <>
+                  <Text style={{ color: C.error, fontSize: 12, fontFamily: FontFamily.bodySemiBold }}>
+                    Ditolak server: {note.syncError ?? "alasan tidak diketahui"}
+                  </Text>
+                  <Pressable onPress={() => void handleDiscardFailed()} style={s.actDanger}>
+                    <Text style={s.actDangerText}>
+                      {isUnsentNote ? "Hapus nota ini dari HP" : "Hapus catatan yang ditolak"}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : isUnsentNote ? (
+                <Text style={s.meta}>
+                  Pembayaran, penarikan, dan retur bisa dicatat setelah nota ini terkirim.
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
 
           {note.cancelReason ? (
             <View style={s.cancelNotice}>
@@ -341,7 +378,7 @@ export default function NoteDetailScreen() {
                     ) : null}
                   </Text>
 
-                  {!isCancelled && (
+                  {!isCancelled && !isUnsentNote && (
                     <View style={s.itemActions}>
                       {canPay && rem > 0 && (
                         <Pressable onPress={() => openModal("payment", item)} style={s.actPrimary}>
@@ -394,6 +431,7 @@ export default function NoteDetailScreen() {
                     <Text style={s.itemName}>
                       {formatShortDate(p.paidAt)} • {p.qtyPaid} botol laku
                     </Text>
+                    <SyncTag state={p.syncState} />
                     <Text style={s.meta}>
                       {formatShortTime(p.paidAt)} • {p.settlementId ? "Sudah disetor" : "Belum disetor"}
                     </Text>
@@ -423,6 +461,7 @@ export default function NoteDetailScreen() {
                       {r.qty} botol • {r.resolution === "REPLACE_GOOD" ? "Ganti Baru" : "Kerugian Produksi"}
                     </Text>
                     <Text style={s.meta}>{r.reason}</Text>
+                    <SyncTag state={r.syncState} />
                     {r.photoPath && signedUrls[r.photoPath] ? (
                       <Pressable onPress={() => setPreviewPhotoUrl(signedUrls[r.photoPath!])}>
                         <Text style={s.photoLink}>Lihat foto barang retur</Text>

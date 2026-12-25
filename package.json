@@ -51,6 +51,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test:sync": "node tests/sync/run.mjs",
+    "test:nota": "node tests/nota/run.mjs",
     "test:unit": "node tests/unit/phaseA.test.mjs && node tests/unit/phaseB.test.mjs && node tests/unit/phaseC.test.mjs && node tests/unit/phaseD.test.mjs && node tests/unit/phaseE.test.mjs"
   },
   "private": true

@@ -9,6 +9,7 @@ import {
   ScreenFrame,
   SheetBody,
 } from "@/components/wireframe-shell";
+import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { calculateRemainingConsignment } from "@/services/domainRules";
@@ -420,7 +421,7 @@ export default function DashboardScreen() {
                 <Pressable onPress={() => void onRefresh()} style={s.syncBanner}>
                   <AppIcon name="sync" size={16} color={C.onWarning} />
                   <Text style={s.syncBannerText}>
-                    Offline • {pendingSyncCount} antrean menunggu sinyal
+                    Belum terkirim: {pendingSyncCount} menunggu, {syncStatus.failedOutbox} gagal
                   </Text>
                   <Text style={s.syncActionText}>Sinkron</Text>
                 </Pressable>
@@ -522,6 +523,7 @@ export default function DashboardScreen() {
                       <Text style={{ color: C.error, fontFamily: FontFamily.bodyBold }}> • sisa {totalRemaining}</Text>
                     ) : null}
                   </Text>
+                  <SyncTag state={item.note.syncState} />
                 </View>
                 <View
                   style={[

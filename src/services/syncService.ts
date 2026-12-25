@@ -1,20 +1,29 @@
 import {
-  enqueueMedia,
-  enqueueOutbox,
+  enqueueOperation,
   markMediaState,
   markOutboxState,
+  NewOutboxEntry,
   OutboxOpKind,
   OutboxRecord,
+  pruneSentOutbox,
   readOutbox,
   readPendingMedia,
   removeOutboxEntry,
   resetFailedOutbox,
 } from "@/lib/localStore";
+import { getActiveUserId } from "@/lib/activeUser";
+import { isDeviceOffline, withTimeout } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
 import { uploadPhotoToStorage } from "@/services/mediaService";
+import { operationNoteId, Snapshot } from "@/services/pendingOperations";
 
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 10_000;
+const UPLOAD_TIMEOUT_MS = 30_000;
+/** Lama layar menunggu hasil kirim sebelum menganggapnya "menunggu kirim". Datanya sudah aman di HP. */
+const SUBMIT_WAIT_MS = 8_000;
+const KEEP_SENT_MS = 30 * 24 * 60 * 60 * 1_000;
 
 export type SyncResult = "synced" | "offline" | "signed-out";
 
@@ -24,13 +33,38 @@ export interface SyncStatusSnapshot {
   pendingMedia: number;
 }
 
+/** "local": berubah di HP saja. "server": server menerima atau menolak, jadi data terbaru perlu diambil. */
+export type QueueEvent = "local" | "server";
+
 const syncListeners = new Set<(status: SyncStatusSnapshot) => void>();
+type QueueListener = (event: QueueEvent) => void | Promise<void>;
+const queueListeners = new Set<QueueListener>();
 
 export function subscribeSyncStatus(listener: (status: SyncStatusSnapshot) => void): () => void {
   syncListeners.add(listener);
   return () => {
     syncListeners.delete(listener);
   };
+}
+
+/** Dipakai service data agar cache-nya mengikuti isi antrean. */
+export function subscribeQueue(listener: QueueListener): () => void {
+  queueListeners.add(listener);
+  return () => {
+    queueListeners.delete(listener);
+  };
+}
+
+async function emitQueue(event: QueueEvent): Promise<void> {
+  await Promise.all(
+    [...queueListeners].map(async (fn) => {
+      try {
+        await fn(event);
+      } catch (err) {
+        console.warn("Tampilan antrean gagal diperbarui:", err);
+      }
+    })
+  );
 }
 
 export async function getSyncStatus(userId: string): Promise<SyncStatusSnapshot> {
@@ -47,29 +81,67 @@ async function notifySyncStatus(userId: string): Promise<void> {
   syncListeners.forEach((fn) => fn(status));
 }
 
-export async function queueOfflineOperation(input: {
-  userId: string;
-  opKind: OutboxOpKind;
-  entityId: string;
-  payload: Record<string, unknown>;
-  localPhoto?: { id: string; localUri: string; folder: "notes" | "payments" | "returns"; remotePath: string };
-}): Promise<void> {
-  if (input.localPhoto) {
-    await enqueueMedia({
-      id: input.localPhoto.id,
-      owner: input.userId,
-      localUri: input.localPhoto.localUri,
-      folder: input.localPhoto.folder,
-      remotePath: input.localPhoto.remotePath,
-    });
+/** Antrean milik akun yang sedang login. */
+export async function readActiveQueue(): Promise<OutboxRecord[]> {
+  const userId = getActiveUserId();
+  return userId ? readOutbox(userId) : [];
+}
+
+/**
+ * Data server hanya dipakai jika tidak ada entri yang menunggu, sebelum maupun sesudah request. Selama masih ada,
+ * tidak pasti apakah server sudah menghitungnya, sehingga layar memakai salinan di HP ditambah isi antrean.
+ */
+export async function loadSnapshot<T>(load: () => Promise<T>): Promise<Snapshot<T>> {
+  const settledSeq = async () => {
+    const queue = await readActiveQueue();
+    return queue.some((e) => e.state === "pending") ? null : Math.max(0, ...queue.map((e) => e.seq));
+  };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const before = await settledSeq();
+    if (before === null) break;
+    const data = await load();
+    if ((await settledSeq()) === before) return { data, seq: before };
   }
-  await enqueueOutbox(input.userId, {
-    opKind: input.opKind,
-    entityId: input.entityId,
-    payload: input.payload,
-  });
-  await notifySyncStatus(input.userId);
-  void syncAll(input.userId);
+  throw new Error("Masih ada perubahan yang belum terkirim.");
+}
+
+export interface SubmitInput extends NewOutboxEntry {
+  userId: string;
+  localPhoto?: { id: string; localUri: string; folder: "notes" | "payments" | "returns"; remotePath: string };
+}
+
+/**
+ * Satu-satunya jalan mencatat transaksi: simpan dulu di HP, baru kirim ke server.
+ * Karena sudah tersimpan sebelum request dimulai, transaksi tidak hilang walau aplikasi mati saat mengirim.
+ */
+export async function submitOperation(input: SubmitInput): Promise<{ queued: boolean }> {
+  const { userId, localPhoto, ...entry } = input;
+  await enqueueOperation(userId, entry, localPhoto);
+  await emitQueue("local");
+  await notifySyncStatus(userId);
+
+  const finished = await withTimeout(syncAll(userId), SUBMIT_WAIT_MS).then(
+    () => true,
+    () => false
+  );
+  if (!finished) return { queued: true };
+
+  const saved = (await readOutbox(userId)).find((e) => e.entityId === entry.entityId);
+  if (saved?.state !== "failed") return { queued: saved?.state === "pending" };
+
+  // Ditolak saat pengguna masih di layar: batalkan catatannya dan tampilkan alasannya.
+  await removeOutboxEntry(saved);
+  await emitQueue("local");
+  await notifySyncStatus(userId);
+  throw new Error(saved.errorMessage || "Ditolak oleh server.");
+}
+
+/** Menghapus catatan milik satu nota yang sudah ditolak server. */
+export async function discardFailedOperations(userId: string, noteId: string): Promise<void> {
+  const failed = (await readOutbox(userId)).filter((e) => e.state === "failed" && operationNoteId(e) === noteId);
+  for (const entry of failed) await removeOutboxEntry(entry);
+  await emitQueue("local");
+  await notifySyncStatus(userId);
 }
 
 let activeSync: { userId: string; promise: Promise<SyncResult>; rerun: boolean } | null = null;
@@ -84,6 +156,7 @@ export async function syncAll(
 
   if (options.retryFailed) {
     await resetFailedOutbox(userId);
+    await emitQueue("local");
   }
 
   while (activeSync) {
@@ -129,22 +202,28 @@ async function scheduleRetry(userId: string, result: SyncResult): Promise<void> 
 }
 
 async function runSyncCycle(userId: string): Promise<SyncResult> {
+  if (await isDeviceOffline()) return "offline";
   const { data, error } = await supabase.auth.getSession();
   if (error) return "offline";
   if (data.session?.user.id !== userId) return "signed-out";
+  // Token dikunci di awal, supaya antrean akun ini tidak pernah terkirim atas nama akun lain.
+  const authorization = `Bearer ${data.session.access_token}`;
 
-  // 1) Upload antrean foto terlebih dahulu; pisahkan error jaringan vs file hilang agar tidak head-of-line blocking
+  // 1) Upload antrean foto terlebih dahulu; foto yang rusak atau hilang tidak boleh menahan nota di belakangnya
   const pendingMedia = await readPendingMedia(userId);
   for (const media of pendingMedia) {
     try {
-      await uploadPhotoToStorage(media.localUri, media.folder, media.id);
+      await withTimeout(uploadPhotoToStorage(media.localUri, media.folder, media.id), UPLOAD_TIMEOUT_MS);
       await markMediaState(media.id, "uploaded");
     } catch (err: any) {
       const msg = String(err?.message ?? err ?? "");
-      if (isTemporaryNetworkError(msg)) {
-        console.warn("Upload foto tertunda:", err);
+      if (isExpiredSession(err?.status, msg)) await supabase.auth.refreshSession();
+      if (isTemporaryPhotoError(err?.status, msg)) {
+        console.warn("Upload foto tertunda:", msg);
         return "offline";
       }
+      const { data: latest } = await supabase.auth.getSession();
+      if (latest.session?.user.id !== userId) return "signed-out";
       console.warn(`Foto ${media.id} gagal permanen (dilewati agar tidak memblokir outbox):`, msg);
       await markMediaState(media.id, "failed");
     }
@@ -153,62 +232,63 @@ async function runSyncCycle(userId: string): Promise<SyncResult> {
   // 2) Kirim antrean outbox secara berurutan (FIFO)
   const pendingOutbox = (await readOutbox(userId)).filter((e) => e.state === "pending");
   for (const entry of pendingOutbox) {
-    const outcome = await dispatchOutboxEntry(entry);
+    const outcome = await dispatchOutboxEntry(entry, authorization);
     if (outcome.status === "retry") return "offline";
     if (outcome.status === "done") {
-      await removeOutboxEntry(entry.seq);
+      await markOutboxState(entry, "sent");
+      await emitQueue("server");
     } else {
-      await markOutboxState(entry.seq, "failed", outcome.message || "Ditolak oleh server");
+      await markOutboxState(entry, "failed", outcome.message || "Ditolak oleh server");
+      await emitQueue("server");
     }
     await notifySyncStatus(userId);
   }
 
+  await pruneSentOutbox(userId, new Date(Date.now() - KEEP_SENT_MS).toISOString());
   return "synced";
 }
 
-function isTemporaryNetworkError(message: string): boolean {
-  const lower = message.toLowerCase();
-  return (
-    lower.includes("network") ||
-    lower.includes("fetch") ||
-    lower.includes("timeout") ||
-    lower.includes("abort") ||
-    lower.includes("failed to connect")
-  );
+/** Tanpa status berarti request tidak sampai. Error server dan sesi habis akan pulih sendiri. */
+function isTemporaryStatus(status?: number): boolean {
+  return !status || status === 401 || status === 408 || status === 429 || status >= 500;
 }
 
-async function dispatchOutboxEntry(
-  entry: OutboxRecord
-): Promise<{ status: "done" | "retry" | "rejected"; message?: string }> {
-  let rpcName = "";
-  switch (entry.opKind) {
-    case "SALES_PICKUP":
-      rpcName = "sales_pickup_stock";
-      break;
-    case "SALES_RETURN_WAREHOUSE":
-      rpcName = "sales_return_to_warehouse";
-      break;
-    case "CREATE_NOTE":
-      rpcName = "create_distribution_note";
-      break;
-    case "RECORD_PAYMENT":
-      rpcName = "record_consignment_payment";
-      break;
-    case "WITHDRAW_CONSIGNMENT":
-      rpcName = "withdraw_consignment_stock";
-      break;
-    case "RECORD_RETURN":
-      rpcName = "record_return";
-      break;
-    case "SUBMIT_SETTLEMENT":
-      rpcName = "submit_daily_settlement";
-      break;
-  }
+function isExpiredSession(status: number | undefined, message: string): boolean {
+  return status === 401 || /jwt expired|"exp" claim/i.test(message);
+}
 
-  const { error } = await supabase.rpc(rpcName, entry.payload);
-  if (!error) return { status: "done" };
-  const errMsg = error.message || "Ditolak oleh server";
-  if (isTemporaryNetworkError(errMsg)) return { status: "retry", message: errMsg };
-  console.warn(`Outbox ${entry.opKind} ditolak:`, errMsg);
-  return { status: "rejected", message: errMsg };
+function isTemporaryPhotoError(status: number | undefined, message: string): boolean {
+  if (isExpiredSession(status, message)) return true;
+  return status ? isTemporaryStatus(status) : /network|fetch|timeout|abort|failed to connect/i.test(message);
+}
+
+const RPC_NAMES: Record<OutboxOpKind, string> = {
+  SALES_PICKUP: "sales_pickup_stock",
+  SALES_RETURN_WAREHOUSE: "sales_return_to_warehouse",
+  CREATE_NOTE: "create_distribution_note",
+  RECORD_PAYMENT: "record_consignment_payment",
+  WITHDRAW_CONSIGNMENT: "withdraw_consignment_stock",
+  RECORD_RETURN: "record_return",
+  SUBMIT_SETTLEMENT: "submit_daily_settlement",
+};
+
+async function dispatchOutboxEntry(
+  entry: OutboxRecord,
+  authorization: string
+): Promise<{ status: "done" | "retry" | "rejected"; message?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const { error, status } = await supabase
+      .rpc(RPC_NAMES[entry.opKind], entry.payload)
+      .setHeader("Authorization", authorization)
+      .abortSignal(controller.signal);
+    if (!error) return { status: "done" };
+    if (isExpiredSession(status, error.message)) await supabase.auth.refreshSession();
+    if (isTemporaryStatus(status)) return { status: "retry", message: error.message };
+    console.warn(`Outbox ${entry.opKind} ditolak:`, error.message);
+    return { status: "rejected", message: error.message || "Ditolak oleh server" };
+  } finally {
+    clearTimeout(timer);
+  }
 }
