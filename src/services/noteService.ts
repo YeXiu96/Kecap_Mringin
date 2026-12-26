@@ -75,7 +75,7 @@ async function publishNotes(): Promise<NoteWithItems[]> {
 // Layar mengikuti antrean: langsung berubah saat dicatat, lalu diganti data server setelah terkirim.
 subscribeQueue(async (event) => {
   if (notesBase) await publishNotes();
-  if (event === "server") void fetchNotes().catch(() => {});
+  if (event === "server") void fetchNotes({ force: true }).catch(() => {});
 });
 
 export interface OwnerDashboardSummary {

@@ -101,7 +101,7 @@ subscribeQueue(async (event) => {
   await publishInventory();
   if (event === "server") {
     const salesId = inventoryScope === "all" ? undefined : inventoryScope;
-    void Promise.all([fetchProducts(), fetchSalesInventory(salesId)]).catch(() => {});
+    void Promise.all([fetchProducts({ force: true }), fetchSalesInventory(salesId, { force: true })]).catch(() => {});
   }
 });
 

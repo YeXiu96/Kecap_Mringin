@@ -47,7 +47,7 @@ subscribeQueue(async (event) => {
   if (!settlementsBase) return;
   await publishSettlements();
   if (event === "server") {
-    void fetchSettlements(settlementsScope === "all" ? undefined : settlementsScope).catch(() => { });
+    void fetchSettlements(settlementsScope === "all" ? undefined : settlementsScope, { force: true }).catch(() => { });
   }
 });
 
