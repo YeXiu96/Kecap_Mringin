@@ -23,6 +23,19 @@ class Query {
     return this;
   }
   select() { return this; }
+  insert(values) { this.verb = "insert"; this.values = values; return this; }
+  update(values) { this.verb = "update"; this.values = values; return this; }
+  delete() { this.verb = "delete"; return this; }
+  sql() {
+    const where = this.where.length ? ` where ${this.where.join(" and ")}` : "";
+    const table = `public.${this.table}`;
+    if (!this.verb) return `select * from ${table}${where}${this.tail}`;
+    if (this.verb === "delete") return `delete from ${table}${where} returning *`;
+    const columns = Object.keys(this.values);
+    const slots = columns.map((column) => `$${this.params.push(this.values[column])}`);
+    if (this.verb === "insert") return `insert into ${table} (${columns}) values (${slots}) returning *`;
+    return `update ${table} set ${columns.map((column, i) => `${column} = ${slots[i]}`)}${where} returning *`;
+  }
   eq(column, value) { return this.filter(column, "=", value); }
   lt(column, value) { return this.filter(column, "<", value); }
   is(column) { this.where.push(`${column} is null`); return this; }
@@ -31,8 +44,7 @@ class Query {
   limit(count) { this.tail += ` limit ${count}`; return this; }
   single() { this.one = true; return this; }
   async then(resolve, reject) {
-    const where = this.where.length ? ` where ${this.where.join(" and ")}` : "";
-    const response = await send(phone.userId, `select * from public.${this.table}${where}${this.tail}`, this.params);
+    const response = await send(phone.userId, this.sql(), this.params);
     if (this.one && !response.error) {
       response.data = response.data[0] ?? null;
       if (!response.data) response.error = { message: "0 rows" };
@@ -49,7 +61,9 @@ class Rpc {
     const keys = Object.keys(this.payload);
     const args = keys.map((key, i) => `${key} => $${i + 1}${key === "p_items" ? "::jsonb" : ""}`).join(", ");
     const params = keys.map((key) => (key === "p_items" ? JSON.stringify(this.payload[key]) : this.payload[key]));
-    return send(this.userId, `select public.${this.name}(${args})`, params, this.signal).then(resolve, reject);
+    return send(this.userId, `select public.${this.name}(${args}) as result`, params, this.signal)
+      .then((response) => (response.data ? { ...response, data: response.data[0]?.result } : response))
+      .then(resolve, reject);
   }
 }
 

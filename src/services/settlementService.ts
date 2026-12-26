@@ -1,8 +1,9 @@
+import { assertSameAccount, getActiveUserId, onAccountSwitch } from "@/lib/activeUser";
 import { readCache, writeCache } from "@/lib/localStore";
 import { readRemote } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
 import { calculateExpectedSettlement } from "@/services/calculationService";
-import { fetchSalesInventory, getCachedSalesInventory } from "@/services/inventoryService";
+import { fetchSalesInventory, getCachedSalesInventory, refreshStock } from "@/services/inventoryService";
 import { fetchNotes, invalidateNoteCache } from "@/services/noteService";
 import { applyToSettlements, applyToUnsettledPayments, notIncluded, Snapshot } from "@/services/pendingOperations";
 import { loadSnapshot, readActiveQueue, submitOperation, subscribeQueue } from "@/services/syncService";
@@ -19,6 +20,14 @@ let settlementsCache: readonly Settlement[] = [];
 const CACHE_TTL_MS = 30_000;
 const fetchedAt: Record<string, number> = {};
 
+onAccountSwitch(() => {
+  settlementsBase = null;
+  settlementsScope = "all";
+  unsettledBase = null;
+  settlementsCache = [];
+  for (const key of Object.keys(fetchedAt)) delete fetchedAt[key];
+});
+
 export function getCachedSettlements(): Settlement[] {
   return settlementsCache.map((s) => ({ ...s }));
 }
@@ -31,8 +40,11 @@ export function subscribeSettlements(listener: (items: readonly Settlement[]) =>
 }
 
 async function publishSettlements(): Promise<Settlement[]> {
-  const base = settlementsBase ?? { data: [], seq: 0 };
-  const snapshot = applyToSettlements(base.data, notIncluded(await readActiveQueue(), base));
+  const current = settlementsBase;
+  const queue = await readActiveQueue();
+  if (settlementsBase !== current) return publishSettlements();
+  const base = current ?? { data: [], seq: 0 };
+  const snapshot = applyToSettlements(base.data, notIncluded(queue, base));
   settlementsCache = snapshot;
   settlementListeners.forEach((fn) => fn(snapshot));
   return snapshot;
@@ -55,6 +67,7 @@ export async function fetchSettlements(
   salesId?: string,
   options?: { force?: boolean }
 ): Promise<Settlement[]> {
+  const userId = getActiveUserId();
   const cacheOwner = salesId ?? "all";
   const cacheKey = `settlements:${cacheOwner}`;
   if (!settlementsBase || settlementsScope !== cacheOwner) {
@@ -103,9 +116,11 @@ export async function fetchSettlements(
         }));
       })
     );
+    assertSameAccount(userId);
     fetchedAt[cacheKey] = Date.now();
     void writeCache(cacheOwner, "settlements", base).catch(() => { });
   } catch (err) {
+    assertSameAccount(userId);
     const cached = await readCache<Snapshot<Settlement[]>>(cacheOwner, "settlements").catch(() => null);
     if (!cached) throw err;
     base = cached;
@@ -116,9 +131,10 @@ export async function fetchSettlements(
 }
 
 export async function fetchUnsettledPayments(salesId?: string): Promise<NotePayment[]> {
+  const userId = getActiveUserId();
   const cacheOwner = salesId ?? "all";
   try {
-    unsettledBase = await loadSnapshot(() =>
+    const loaded = await loadSnapshot(() =>
       readRemote(async () => {
         let query = supabase
           .from("note_payments")
@@ -145,8 +161,11 @@ export async function fetchUnsettledPayments(salesId?: string): Promise<NotePaym
         }));
       })
     );
-    void writeCache(cacheOwner, "unsettled_payments", unsettledBase).catch(() => { });
+    assertSameAccount(userId);
+    unsettledBase = loaded;
+    void writeCache(cacheOwner, "unsettled_payments", loaded).catch(() => { });
   } catch (err) {
+    assertSameAccount(userId);
     const cached = await readCache<Snapshot<NotePayment[]>>(cacheOwner, "unsettled_payments").catch(() => null);
     if (!cached) throw err;
     unsettledBase = cached;
@@ -219,5 +238,5 @@ export async function cancelNote(noteId: string, reason: string): Promise<void> 
   });
   if (error) throw new Error(error.message);
   invalidateNoteCache(noteId);
-  await fetchNotes({ force: true });
+  await Promise.all([fetchNotes({ force: true }), refreshStock()]);
 }

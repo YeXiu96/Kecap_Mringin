@@ -47,7 +47,8 @@ export default function OwnerProductsScreen() {
   const [warehouseStock, setWarehouseStock] = useState("100");
   const [factoryPrice, setFactoryPrice] = useState("8000");
   const [salesMargin, setSalesMargin] = useState("1500");
-  const [storePrice, setStorePrice] = useState("9500");
+  /** Stok gudang saat form dibuka; yang dikirim hanya selisihnya. */
+  const [openedStock, setOpenedStock] = useState(0);
   const [retailPrice, setRetailPrice] = useState("11000");
   const [saving, setSaving] = useState(false);
 
@@ -100,7 +101,7 @@ export default function OwnerProductsScreen() {
     setWarehouseStock("100");
     setFactoryPrice("8000");
     setSalesMargin("1500");
-    setStorePrice("9500");
+    setOpenedStock(0);
     setRetailPrice("11000");
     setIsModalOpen(true);
   };
@@ -113,7 +114,7 @@ export default function OwnerProductsScreen() {
     setWarehouseStock(String(p.warehouseStock));
     setFactoryPrice(String(p.factoryPrice));
     setSalesMargin(String(p.salesMargin));
-    setStorePrice(String(p.storePrice));
+    setOpenedStock(p.warehouseStock);
     setRetailPrice(String(p.retailPrice));
     setIsModalOpen(true);
   };
@@ -154,10 +155,9 @@ export default function OwnerProductsScreen() {
         name: name.trim(),
         variant: variant.trim() || "Manis",
         sizeMl: Number(sizeMl) || 240,
-        warehouseStock: Math.max(0, Number(warehouseStock) || 0),
+        stockChange: Math.max(0, Number(warehouseStock) || 0) - openedStock,
         factoryPrice: Math.max(0, Number(factoryPrice) || 0),
         salesMargin: Math.max(0, Number(salesMargin) || 0),
-        storePrice: Math.max(0, Number(storePrice) || 0),
         retailPrice: Math.max(0, Number(retailPrice) || 0),
       });
       setIsModalOpen(false);
@@ -312,10 +312,16 @@ export default function OwnerProductsScreen() {
                 <BottomSheetTextInput style={s.input} value={factoryPrice} onChangeText={setFactoryPrice} keyboardType="numeric" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={s.inputLabel}>Harga Jual Toko (Rp)</Text>
-                <BottomSheetTextInput style={s.input} value={retailPrice} onChangeText={setRetailPrice} keyboardType="numeric" />
+                <Text style={s.inputLabel}>Bagian Sales (Rp)</Text>
+                <BottomSheetTextInput style={s.input} value={salesMargin} onChangeText={setSalesMargin} keyboardType="numeric" />
               </View>
             </View>
+            <Text style={s.productMeta}>
+              Harga ke toko: {formatRupiah((Number(factoryPrice) || 0) + (Number(salesMargin) || 0))} per botol
+            </Text>
+
+            <Text style={s.inputLabel}>Harga Jual Toko ke Pembeli (Rp)</Text>
+            <BottomSheetTextInput style={s.input} value={retailPrice} onChangeText={setRetailPrice} keyboardType="numeric" />
 
             <Text style={s.inputLabel}>Stok Gudang (botol)</Text>
             <BottomSheetTextInput style={s.input} value={warehouseStock} onChangeText={setWarehouseStock} keyboardType="numeric" />

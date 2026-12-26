@@ -20,6 +20,7 @@ import {
   calculateRemainingConsignment,
   canAddNotePayment,
   canCancelNote,
+  canRecordReturn,
 } from "@/services/domainRules";
 import { type CompressedPhoto, getSignedPhotoUrl, pickCompressedPhoto } from "@/services/mediaService";
 import {
@@ -98,9 +99,15 @@ export default function NoteDetailScreen() {
     }, [loadDetail])
   );
 
+  /** Produk yang masih bisa dipilih di form. Retur nota bayar di awal tidak bergantung pada sisa titipan. */
+  const selectableItems = (kind: ModalKind): NoteItem[] =>
+    (detail?.items ?? []).filter(
+      (it) => (kind === "return" && detail?.note.noteType === "UPFRONT") || calculateRemainingConsignment(it) > 0
+    );
+
   const openModal = (kind: ModalKind, item?: NoteItem) => {
     setModalKind(kind);
-    const chosen = item ?? detail?.items[0] ?? null;
+    const chosen = item ?? selectableItems(kind)[0] ?? null;
     setTargetItem(chosen);
     setQtyInput(kind === "payment" ? "0" : "1");
     setWithdrawInput("0");
@@ -136,8 +143,18 @@ export default function NoteDetailScreen() {
       if (!targetItem) return;
 
       if (modalKind === "payment") {
-        const soldQty = Math.max(0, Number(qtyInput) || 0);
-        const withdrawQty = Math.max(0, Number(withdrawInput) || 0);
+        const soldQty = Number(qtyInput);
+        const withdrawQty = Number(withdrawInput);
+        if (![soldQty, withdrawQty].every((value) => Number.isInteger(value) && value >= 0)) {
+          showMsg("Validasi", "Jumlah botol harus angka bulat.");
+          return;
+        }
+        // Dicek bersama sebelum dikirim, supaya pembayaran tidak tercatat sendirian saat penarikannya ditolak.
+        const remaining = calculateRemainingConsignment(targetItem);
+        if (soldQty + withdrawQty > remaining) {
+          showMsg("Validasi", `Laku dan ditarik berjumlah ${soldQty + withdrawQty} botol, sedangkan sisanya ${remaining}.`);
+          return;
+        }
         if (soldQty <= 0 && withdrawQty <= 0) {
           showMsg("Validasi", "Isi jumlah botol laku atau botol ditarik minimal 1.");
           return;
@@ -159,6 +176,13 @@ export default function NoteDetailScreen() {
             noteItemId: targetItem.id,
             qty: withdrawQty,
             salesId: profile.id,
+          }).catch(async (err: any) => {
+            if (soldQty <= 0) throw err;
+            setModalKind(null);
+            await loadDetail(true);
+            throw new Error(
+              `Pembayaran ${soldQty} botol sudah tercatat, jangan diinput ulang. Penarikan gagal: ${err?.message}`
+            );
           });
           anyQueued = anyQueued || resW.queued;
         }
@@ -176,8 +200,8 @@ export default function NoteDetailScreen() {
       }
 
       const qty = Number(qtyInput);
-      if (!qty || qty <= 0) {
-        showMsg("Validasi", "Jumlah botol harus lebih dari 0.");
+      if (!Number.isInteger(qty) || qty <= 0) {
+        showMsg("Validasi", "Jumlah botol harus angka bulat lebih dari 0.");
         return;
       }
 
@@ -245,6 +269,8 @@ export default function NoteDetailScreen() {
   );
 
   const canPay = canAddNotePayment(profile, note) && totalRemaining > 0;
+  const canReturn = canRecordReturn(profile, note) && selectableItems("return").length > 0;
+  const isSales = profile?.role === "sales";
   const hasPaymentsOrSettlement = payments.length > 0;
   const canCancel = !note.syncState && canCancelNote(profile, note, hasPaymentsOrSettlement);
   const isUnsentNote = items.some(isLocalItem);
@@ -505,9 +531,6 @@ export default function NoteDetailScreen() {
                       <Text style={s.mainBlueBtnText}>Catat Penjualan</Text>
                     </Pressable>
                   )}
-                  <Pressable onPress={() => openModal("return")} style={s.mainOutlineBtn}>
-                    <Text style={s.mainOutlineBtnText}>Retur Barang</Text>
-                  </Pressable>
                 </>
               ) : (
                 <>
@@ -515,7 +538,7 @@ export default function NoteDetailScreen() {
                     <>
                       <Pressable onPress={() => openModal("withdraw")} style={s.mainBlueBtn}>
                         <Text style={s.mainBlueBtnText}>
-                          Tarik / Retur Sisa ({totalRemaining} Botol)
+                          Tarik Sisa ({totalRemaining} Botol)
                         </Text>
                       </Pressable>
                       <Pressable onPress={() => openModal("payment")} style={s.mainOutlineBtn}>
@@ -523,13 +546,21 @@ export default function NoteDetailScreen() {
                       </Pressable>
                     </>
                   )}
-                  <Pressable
-                    onPress={() => router.push({ pathname: "/notes/create", params: { storeId: note.storeId } })}
-                    style={s.mainOutlineBtn}
-                  >
-                    <Text style={s.mainOutlineBtnText}>Distribusi Stok Baru</Text>
-                  </Pressable>
+                  {isSales && (
+                    <Pressable
+                      onPress={() => router.push({ pathname: "/notes/create", params: { storeId: note.storeId } })}
+                      style={s.mainOutlineBtn}
+                    >
+                      <Text style={s.mainOutlineBtnText}>Distribusi Stok Baru</Text>
+                    </Pressable>
+                  )}
                 </>
+              )}
+
+              {canReturn && (
+                <Pressable onPress={() => openModal("return")} style={s.mainOutlineBtn}>
+                  <Text style={s.mainOutlineBtnText}>Retur Barang</Text>
+                </Pressable>
               )}
 
               {canCancel ? (
@@ -542,9 +573,9 @@ export default function NoteDetailScreen() {
                 </View>
               ) : null}
 
-              {hasPaymentsOrSettlement && (
+              {hasPaymentsOrSettlement && !canCancel && isSales && (
                 <Text style={s.lockedNoteHint}>
-                  Nota tidak dapat dibatalkan karena sudah ada pembayaran.
+                  Nota sudah ada pembayaran, jadi hanya owner yang bisa membatalkannya.
                 </Text>
               )}
             </View>
@@ -563,6 +594,32 @@ export default function NoteDetailScreen() {
                   ? "Retur Barang"
                   : "Batalkan Nota"}
           </Text>
+
+          {modalKind && modalKind !== "cancel" && selectableItems(modalKind).length > 1 && (
+            <View style={{ gap: 6 }}>
+              <Text style={s.label}>Pilih Produk</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {selectableItems(modalKind).map((it) => {
+                  const active = it.id === targetItem?.id;
+                  return (
+                    <Pressable
+                      key={it.id}
+                      onPress={() => {
+                        setTargetItem(it);
+                        setQtyInput(modalKind === "payment" ? "0" : "1");
+                        setWithdrawInput("0");
+                      }}
+                      style={[s.reasonChip, s.productChip, active && s.reasonChipActive]}
+                    >
+                      <Text style={[s.reasonChipText, active && s.reasonChipTextActive]}>
+                        {it.productNameSnapshot}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
 
           {modalKind === "payment" && targetItem && (() => {
             const remainingItem = calculateRemainingConsignment(targetItem);
@@ -1174,6 +1231,10 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.outline,
     alignItems: "center",
+  },
+  productChip: {
+    flex: 0,
+    paddingHorizontal: 14,
   },
   reasonChipActive: {
     backgroundColor: C.primary,

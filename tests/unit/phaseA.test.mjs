@@ -110,6 +110,23 @@ test("Nota yang sudah ada pembayaran/setoran hanya bisa dibatalkan oleh owner", 
   assert.equal(rules.canCancelNote(ownerActive, consignmentNote, true), true);
 });
 
+test("Owner tidak mencatat pembayaran atau retur; retur ditutup saat nota batal atau titipan selesai", () => {
+  assert.equal(rules.canAddNotePayment(ownerActive, consignmentNote), false);
+  assert.equal(rules.canRecordReturn(ownerActive, consignmentNote), false);
+  assert.equal(rules.canRecordReturn(salesCreator, consignmentNote), true);
+  assert.equal(rules.canRecordReturn(salesCreator, { ...consignmentNote, lifecycleStatus: "COMPLETED" }), false);
+  assert.equal(
+    rules.canRecordReturn(salesCreator, { ...consignmentNote, noteType: "UPFRONT", lifecycleStatus: "COMPLETED" }),
+    true
+  );
+});
+
+test("Transaksi pukul 06.00 masuk tanggal hari itu menurut jam HP, bukan UTC", () => {
+  const morning = new Date(2026, 11, 26, 6, 0);
+  assert.equal(rules.localDateKey(morning.toISOString()), "2026-12-26");
+  assert.equal(rules.isSameCalendarDay(morning.toISOString(), new Date(2026, 11, 26, 20, 0).toISOString()), true);
+});
+
 test("Salah input pickup/kembali barang hanya boleh dibatalkan di hari yang sama", () => {
   const todayIso = "2026-12-24T09:00:00.000Z";
   const sameDayNow = "2026-12-24T14:00:00.000Z";

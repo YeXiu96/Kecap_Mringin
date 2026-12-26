@@ -19,7 +19,7 @@ export const SALES_A = "00000000-0000-4000-8000-00000000000a";
 export const SALES_B = "00000000-0000-4000-8000-00000000000b";
 
 const plain = (rows) => JSON.parse(JSON.stringify(rows));
-const failure = (status, message) => ({ data: null, status, error: { message } });
+const failure = (status, message, code) => ({ data: null, status, error: { message, code } });
 
 export async function startServer(schemaPath) {
   const db = new PGlite();
@@ -58,7 +58,7 @@ export async function startServer(schemaPath) {
           });
           return { data: plain(rows), status: 200, error: null };
         } catch (error) {
-          return failure(400, error.message);
+          return failure(400, error.message, error.code);
         }
       });
       return mode === "lost-reply" ? failure(0, "TypeError: Network request failed") : response;

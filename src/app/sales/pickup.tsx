@@ -15,7 +15,7 @@ import { AppIcon } from "@/components/app-icon";
 import { BlueHeader, FormSheetModal, SalesBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
-import { canCancelStockMovement } from "@/services/domainRules";
+import { canCancelStockMovement, localDateKey } from "@/services/domainRules";
 import {
   cancelStockMovementSameDay,
   fetchProducts,
@@ -51,13 +51,13 @@ export default function SalesPickupScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     if (!profile) return;
     try {
       const [prods, inv, movs] = await Promise.all([
-        fetchProducts(),
-        fetchSalesInventory(profile.id),
-        fetchStockMovements({ salesId: profile.id, limit: 120 }),
+        fetchProducts({ force }),
+        fetchSalesInventory(profile.id, { force }),
+        fetchStockMovements({ salesId: profile.id, limit: 120, force }),
       ]);
       setProducts(prods);
       setInventory(inv);
@@ -87,7 +87,7 @@ export default function SalesPickupScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadData();
+      await loadData(true);
     } finally {
       setRefreshing(false);
     }
@@ -108,7 +108,7 @@ export default function SalesPickupScreen() {
   const ownHistory = useMemo(() => {
     return movements.filter((m) => {
       if (m.movementType !== "SALES_PICKUP" && m.movementType !== "SALES_RETURN_WAREHOUSE") return false;
-      if (dateFilter.trim() && !m.createdAt.startsWith(dateFilter.trim())) return false;
+      if (dateFilter.trim() && !localDateKey(m.createdAt).startsWith(dateFilter.trim())) return false;
       return true;
     });
   }, [dateFilter, movements]);

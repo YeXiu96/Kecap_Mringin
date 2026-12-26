@@ -133,6 +133,32 @@ begin
 end;
 $$;
 
+-- Owner menghapus akun sales. Akun yang sudah punya riwayat hanya dinonaktifkan.
+create or replace function public.owner_delete_sales_account(p_user_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_owner() then
+    raise exception 'Akses ditolak: hanya owner yang dapat menghapus akun.';
+  end if;
+
+  if not exists (select 1 from public.profiles where id = p_user_id and role = 'sales') then
+    raise exception 'Akun sales tidak ditemukan.';
+  end if;
+
+  begin
+    delete from auth.users where id = p_user_id;
+    return 'deleted';
+  exception when foreign_key_violation then
+    update public.profiles set is_active = false where id = p_user_id;
+    return 'deactivated';
+  end;
+end;
+$$;
+
 -- ----------------------------------------------------------------------------
 -- 2. PRODUK, TOKO, & STOK 3 LOKASI
 -- ----------------------------------------------------------------------------
@@ -186,6 +212,8 @@ create policy "stores_insert_active_users"
   on public.stores for insert
   with check (public.is_active_user() and created_by = auth.uid());
 
+-- Toko diubah atau dihapus oleh owner atau sales yang mendaftarkannya. Toko yang sudah punya nota
+-- tidak bisa dihapus karena masih dirujuk nota tersebut.
 drop policy if exists "stores_update_owner" on public.stores;
 drop policy if exists "stores_update_active_users" on public.stores;
 create policy "stores_update_active_users"
@@ -245,25 +273,9 @@ create policy "notes_select"
     )
   );
 
+-- Nota hanya berubah lewat RPC di bawah, supaya status, stok, dan pembayaran selalu cocok.
 drop policy if exists "notes_insert_creator" on public.notes;
-create policy "notes_insert_creator"
-  on public.notes for insert
-  with check (
-    public.is_active_user()
-    and creator_sales_id = auth.uid()
-  );
-
 drop policy if exists "notes_update_creator_or_owner" on public.notes;
-create policy "notes_update_creator_or_owner"
-  on public.notes for update
-  using (
-    public.is_owner()
-    or (
-      public.is_active_user()
-      and creator_sales_id = auth.uid()
-      and lifecycle_status = 'ACTIVE'
-    )
-  );
 
 create table if not exists public.note_items (
   id uuid primary key default gen_random_uuid(),
@@ -311,6 +323,11 @@ create table if not exists public.settlements (
   confirmed_by uuid references public.profiles(id),
   created_at timestamptz not null default now()
 );
+
+-- Diisi saat barang rusak diserahkan ke owner, supaya koreksi verifikasi tidak menyerahkannya dua kali.
+alter table public.settlements add column if not exists damaged_received_at timestamptz;
+update public.settlements set damaged_received_at = created_at
+where status = 'CONFIRMED' and damaged_received_at is null;
 
 alter table public.settlements enable row level security;
 
@@ -522,6 +539,43 @@ begin
 
   insert into public.stock_movements (product_id, sales_id, movement_type, qty, created_by)
   values (p_product_id, p_sales_id, 'WAREHOUSE_TO_SALES', p_qty, auth.uid());
+end;
+$$;
+
+-- Owner menambah (atau mengoreksi dengan angka minus) stok gudang tanpa menimpa pengambilan sales
+create or replace function public.adjust_warehouse_stock(
+  p_product_id uuid,
+  p_delta int
+)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_stock int;
+begin
+  if not public.is_owner() then
+    raise exception 'Hanya owner yang dapat mengubah stok gudang.';
+  end if;
+
+  if p_delta is null or p_delta = 0 then
+    raise exception 'Jumlah perubahan stok tidak boleh 0.';
+  end if;
+
+  select warehouse_stock into v_stock from public.products where id = p_product_id for update;
+  if not found then
+    raise exception 'Produk tidak ditemukan.';
+  end if;
+
+  if v_stock + p_delta < 0 then
+    raise exception 'Stok gudang tinggal % botol, tidak bisa dikurangi %.', v_stock, -p_delta;
+  end if;
+
+  update public.products
+  set warehouse_stock = v_stock + p_delta, updated_at = now()
+  where id = p_product_id;
+  return v_stock + p_delta;
 end;
 $$;
 
@@ -837,13 +891,7 @@ begin
       );
     end if;
 
-    if p_photo_path is not null then
-    update public.notes
-    set photo_path = p_photo_path
-    where id = p_note_id;
-  end if;
-
-  insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
+    insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
     values (
       v_product.id, v_uid, p_store_id, p_note_id,
       case when p_note_type = 'UPFRONT' then 'SOLD_UPFRONT' else 'CONSIGNMENT_OUT' end,
@@ -896,7 +944,8 @@ begin
 end;
 $$;
 
--- Pembayaran append-only per note_item oleh creator, assigned_sales, atau owner
+-- Pembayaran append-only per note_item oleh creator atau assigned_sales.
+-- Owner tidak ikut mencatat: uang dan botolnya akan masuk ke akun owner yang tidak pernah menyetor.
 create or replace function public.record_consignment_payment(
   p_payment_id uuid,
   p_note_id uuid,
@@ -935,7 +984,7 @@ begin
     raise exception 'Pembayaran hanya dapat ditambahkan ke nota titip jual yang masih aktif.';
   end if;
 
-  if not public.is_owner() and v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
+  if v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
     raise exception 'Anda tidak memiliki izin mencatat pembayaran untuk nota ini.';
   end if;
 
@@ -960,6 +1009,7 @@ begin
     v_uid, null, p_photo_path
   );
 
+  -- Kartu foto di detail nota menampilkan foto nota terbaru; foto lama tetap tersimpan di pembayarannya.
   if p_photo_path is not null then
     update public.notes
     set photo_path = p_photo_path
@@ -1009,7 +1059,7 @@ begin
     raise exception 'Nota titip jual aktif tidak ditemukan.';
   end if;
 
-  if not public.is_owner() and v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
+  if v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
     raise exception 'Anda tidak memiliki izin menarik titipan dari nota ini.';
   end if;
 
@@ -1086,7 +1136,7 @@ begin
     raise exception 'Nota tidak ditemukan atau sudah dibatalkan.';
   end if;
 
-  if not public.is_owner() and v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
+  if v_note.creator_sales_id <> v_uid and v_note.assigned_sales_id <> v_uid then
     raise exception 'Anda tidak memiliki izin mencatat retur untuk nota ini.';
   end if;
 
@@ -1100,8 +1150,11 @@ begin
 
   if v_note.note_type = 'UPFRONT' then
     v_resolution := 'REPLACE_GOOD';
-    if p_qty > v_item.qty_initial then
-      raise exception 'Jumlah retur melebihi jumlah barang pada nota.';
+    select v_item.qty_initial - coalesce(sum(qty), 0) into v_remaining
+    from public.returns
+    where note_item_id = p_note_item_id;
+    if p_qty > v_remaining then
+      raise exception 'Jumlah retur (%) melebihi botol yang belum diretur (%).', p_qty, v_remaining;
     end if;
 
     select good_qty into v_sales_good
@@ -1144,12 +1197,6 @@ begin
     p_return_id, p_note_id, p_note_item_id, v_note.store_id, v_uid,
     p_qty, trim(p_reason), v_resolution, p_photo_path
   );
-
-  if p_photo_path is not null then
-    update public.notes
-    set photo_path = p_photo_path
-    where id = p_note_id;
-  end if;
 
   insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
   values (v_item.product_id, v_uid, v_note.store_id, p_note_id, 'RETURN_DAMAGED', p_qty, v_uid);
@@ -1221,6 +1268,7 @@ end;
 $$;
 
 -- Owner mengonfirmasi setoran (cocok atau catat selisih, sekaligus bisa koreksi angka diterima)
+drop function if exists public.confirm_settlement(uuid, boolean, text);
 create or replace function public.confirm_settlement(
   p_settlement_id uuid,
   p_is_match boolean,
@@ -1251,6 +1299,13 @@ begin
     raise exception 'Data setoran tidak ditemukan.';
   end if;
 
+  if p_is_match and (
+    coalesce(p_submitted_cash, v_settlement.submitted_cash) <> v_settlement.expected_cash
+    or coalesce(p_submitted_good_stock, v_settlement.submitted_good_stock) <> v_settlement.expected_good_stock
+  ) then
+    raise exception 'Uang atau barang belum sama dengan catatan aplikasi. Gunakan Catat Selisih.';
+  end if;
+
   update public.settlements
   set status = case when p_is_match then 'CONFIRMED' else 'DISCREPANCY' end,
       submitted_cash = coalesce(p_submitted_cash, submitted_cash),
@@ -1260,22 +1315,32 @@ begin
         when p_is_match then null
         else coalesce(nullif(trim(coalesce(p_discrepancy_note, '')), ''), discrepancy_note)
       end,
-      confirmed_by = auth.uid()
+      confirmed_by = auth.uid(),
+      damaged_received_at = coalesce(damaged_received_at, case when p_is_match then now() end)
   where id = p_settlement_id;
 
-  -- Jika setoran cocok, catat penyerahan barang rusak ke owner & reset damaged_qty sales
-  if p_is_match then
+  -- Jika setoran cocok, catat penyerahan barang rusak ke owner. Retur yang dicatat
+  -- setelah setoran dikirim belum diserahkan, jadi tetap ada di stok rusak sales.
+  if p_is_match and v_settlement.damaged_received_at is null then
     for v_inv in
-      select product_id, damaged_qty
-      from public.sales_inventory
-      where sales_id = v_settlement.sales_id and damaged_qty > 0
-      for update
+      select si.product_id, si.damaged_qty - coalesce((
+        select sum(r.qty)
+        from public.returns r
+        join public.note_items ni on ni.id = r.note_item_id
+        where r.sales_id = si.sales_id
+          and ni.product_id = si.product_id
+          and r.created_at > v_settlement.created_at
+      ), 0) as damaged_qty
+      from public.sales_inventory si
+      where si.sales_id = v_settlement.sales_id and si.damaged_qty > 0
+      for update of si
     loop
+      continue when v_inv.damaged_qty <= 0;
       insert into public.stock_movements (product_id, sales_id, movement_type, qty, created_by)
       values (v_inv.product_id, v_settlement.sales_id, 'SETTLEMENT_RETURN', v_inv.damaged_qty, auth.uid());
 
       update public.sales_inventory
-      set damaged_qty = 0, updated_at = now()
+      set damaged_qty = damaged_qty - v_inv.damaged_qty, updated_at = now()
       where sales_id = v_settlement.sales_id and product_id = v_inv.product_id;
     end loop;
   end if;
@@ -1357,14 +1422,17 @@ begin
     end if;
   end if;
 
-  -- Kembalikan sisa botol titipan yang belum laku/ditarik/rusak ke stok layak sales pembuat nota
-  if v_note.note_type = 'CONSIGNMENT' then
+  -- Kembalikan botol ke stok layak sales pembuat nota: sisa titipan, atau seluruh isi nota bayar di awal
+  if v_note.note_type in ('CONSIGNMENT', 'UPFRONT') then
     for v_item in
       select * from public.note_items
       where note_id = p_note_id
       for update
     loop
-      v_restore_qty := v_item.qty_initial - v_item.qty_paid - v_item.qty_withdrawn - v_item.qty_damaged;
+      v_restore_qty := case
+        when v_note.note_type = 'UPFRONT' then v_item.qty_initial
+        else v_item.qty_initial - v_item.qty_paid - v_item.qty_withdrawn - v_item.qty_damaged
+      end;
       if v_restore_qty > 0 then
         insert into public.sales_inventory (sales_id, product_id, good_qty, damaged_qty, updated_at)
         values (v_note.creator_sales_id, v_item.product_id, v_restore_qty, 0, now())
@@ -1372,16 +1440,15 @@ begin
           set good_qty = public.sales_inventory.good_qty + v_restore_qty,
               updated_at = now();
 
-        if p_photo_path is not null then
-    update public.notes
-    set photo_path = p_photo_path
-    where id = p_note_id;
-  end if;
-
-  insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
+        insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
         values (v_item.product_id, v_note.creator_sales_id, v_note.store_id, p_note_id, 'CONSIGNMENT_RETURN_GOOD', v_restore_qty, v_uid);
       end if;
     end loop;
+  end if;
+
+  -- Penjualan bayar di awal yang batal tidak boleh ikut ditagih saat setoran
+  if v_note.note_type = 'UPFRONT' then
+    delete from public.note_payments where note_id = p_note_id and settlement_id is null;
   end if;
 
   update public.notes
@@ -1491,14 +1558,12 @@ begin
   into v_total_sales_value
   from public.note_items ni
   join public.notes n on n.id = ni.note_id
-  where n.lifecycle_status <> 'CANCELLED';
+  where not (n.note_type = 'UPFRONT' and n.lifecycle_status = 'CANCELLED');
 
   select coalesce(sum(np.factory_amount), 0), count(distinct np.received_by)
   into v_unsettled_cash, v_unsettled_sales
   from public.note_payments np
-  join public.notes n on n.id = np.note_id
-  where np.settlement_id is null
-    and n.lifecycle_status <> 'CANCELLED';
+  where np.settlement_id is null;
 
   select coalesce(
     jsonb_agg(
@@ -1520,7 +1585,7 @@ begin
     select coalesce(sum(np.qty_paid), 0) as bottles
     from public.note_payments np
     join public.notes n on n.id = np.note_id
-    where n.lifecycle_status <> 'CANCELLED'
+    where not (n.note_type = 'UPFRONT' and n.lifecycle_status = 'CANCELLED')
       and (np.paid_at at time zone 'Asia/Jakarta')::date = d.day::date
   ) day_sales on true;
 
@@ -1541,12 +1606,12 @@ begin
   from public.profiles p
   left join lateral (
     select
-      coalesce(sum(ni.qty_paid), 0) as bottles,
-      coalesce(sum(ni.qty_paid * ni.store_price_snapshot), 0) as revenue
-    from public.notes n
-    join public.note_items ni on ni.note_id = n.id
-    where n.lifecycle_status <> 'CANCELLED'
-      and (n.creator_sales_id = p.id or n.assigned_sales_id = p.id)
+      coalesce(sum(np.qty_paid), 0) as bottles,
+      coalesce(sum(np.amount_received), 0) as revenue
+    from public.note_payments np
+    join public.notes n on n.id = np.note_id
+    where np.received_by = p.id
+      and not (n.note_type = 'UPFRONT' and n.lifecycle_status = 'CANCELLED')
   ) perf on true
   where p.role = 'sales';
 

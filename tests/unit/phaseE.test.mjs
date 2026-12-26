@@ -44,11 +44,11 @@ fs.writeFileSync(networkStub, "export const getNetworkStateAsync = async () => (
 fs.writeFileSync(
   mediaStub,
   `
-  export async function uploadPhotoToStorage(localUri, folder, recordId) {
+  export async function uploadPhotoToStorage(base64, folder, recordId) {
     if (!globalThis.__TEST_HOOKS__.isOnline()) {
       throw new Error("Network request failed");
     }
-    globalThis.__TEST_HOOKS__.uploadedPhotos.push({ localUri, folder, recordId });
+    globalThis.__TEST_HOOKS__.uploadedPhotos.push({ base64, folder, recordId });
     return folder + "/" + recordId + ".jpg";
   }
 `
@@ -127,6 +127,7 @@ await test("Saat offline, foto dan nota disimpan di media_queue & outbox lalu di
     localPhoto: {
       id: "note-uuid-1",
       localUri: "file:///tmp/nota1.jpg",
+      base64: "Zm90bw==",
       folder: "notes",
       remotePath: "notes/note-uuid-1.jpg",
     },

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildApp, openDevice } from "./device.mjs";
-import { SALES_A, SALES_B, startServer } from "./server.mjs";
+import { OWNER, SALES_A, SALES_B, startServer } from "./server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "mringin-nota-"));
@@ -132,7 +132,7 @@ const scenarios = {
     let app = open(file);
     const form = await loadForm(app);
     server.mode = "offline";
-    const { id, queued } = await createNote(app, form, 12, { localPhotoUri: "file:///nota.jpg" });
+    const { id, queued } = await createNote(app, form, 12, { localPhoto: { uri: "file:///nota.jpg", base64: "Zm90bw==" } });
     assert.equal(queued, true);
     for (const round of ["sebelum", "sesudah"]) {
       const [entry] = await app.notes.fetchNotes();
@@ -244,14 +244,114 @@ const scenarios = {
     const app = open(newFile());
     const form = await loadForm(app);
     server.photoMode = "missing";
-    assert.equal((await createNote(app, form, 5, { localPhotoUri: "file:///hilang.jpg" })).queued, false);
+    assert.equal((await createNote(app, form, 5, { localPhoto: { uri: "file:///hilang.jpg", base64: "Zm90bw==" } })).queued, false);
     server.photoMode = "error-500";
     server.photos = 0;
-    assert.equal((await createNote(app, form, 5, { localPhotoUri: "file:///nota.jpg" })).queued, true);
+    assert.equal((await createNote(app, form, 5, { localPhoto: { uri: "file:///nota.jpg", base64: "Zm90bw==" } })).queued, true);
     server.photoMode = "up";
     await drained(app);
     assert.equal(server.photos, 1);
     assert.equal((await one("select count(*)::int n from public.notes")).n, 2);
+    app.kill();
+  },
+
+  async "Ganti akun di HP yang sama: data akun lama tidak tampil"() {
+    await server.reset();
+    await server.query("update public.sales_inventory set good_qty = 40 where sales_id = $1", [SALES_B]);
+    const app = open(newFile());
+    await createNote(app, await loadForm(app), 12);
+    assert.equal((await app.notes.fetchNotes({ force: true })).length, 1);
+    app.login(SALES_B);
+    assert.equal(app.notes.getCachedNotes().length, 0);
+    assert.equal((await app.notes.fetchNotes()).length, 0);
+    app.login(SALES_A);
+    assert.equal((await app.notes.fetchNotes()).length, 1);
+    // Request akun lama yang baru selesai setelah ganti akun tidak boleh mengisi layar akun baru.
+    const late = app.notes.fetchNotes({ force: true }).catch(() => {});
+    app.login(SALES_B);
+    await late;
+    assert.equal(app.notes.getCachedNotes().length, 0);
+    assert.equal((await app.inventory.fetchSalesInventory(SALES_B))[0].goodQty, 40);
+    assert.equal((await app.settlements.fetchSettlements(SALES_B)).length, 0);
+    app.kill();
+  },
+
+  async "Ambil barang, batal ambil, dan batal nota langsung tampil di stok"() {
+    await server.reset();
+    const app = open(newFile());
+    const form = await loadForm(app);
+    await app.inventory.fetchStockMovements({ salesId: SALES_A, limit: 120 });
+    const { id } = await app.inventory.salesPickupStock({ productId: form.product.id, qty: 5, salesId: SALES_A });
+    await wait(100);
+    assert.equal(app.inventory.getCachedStockMovements().length, 1);
+    assert.equal(stockShown(app), 105);
+    await app.inventory.cancelStockMovementSameDay(id, "Salah input", SALES_A);
+    assert.equal(stockShown(app), 100);
+    assert.ok(app.inventory.getCachedStockMovements()[0].cancelledAt);
+    const note = await createNote(app, form, 10);
+    await wait(100);
+    assert.equal(stockShown(app), 90);
+    await app.settlements.cancelNote(note.id, "Salah toko");
+    assert.equal(stockShown(app), 100);
+    app.kill();
+  },
+
+  async "Daftar nota yang lebih panjang tidak memakai daftar pendek yang tersimpan"() {
+    await server.reset();
+    const app = open(newFile());
+    const form = await loadForm(app);
+    for (let i = 0; i < 3; i += 1) await createNote(app, form, 1);
+    await wait(50);
+    await app.notes.fetchNotes({ limit: 1, force: true });
+    assert.equal((await app.notes.fetchNotes({ limit: 100 })).length, 3);
+    app.kill();
+  },
+
+  async "Owner mengubah produk: stok yang baru diambil sales tidak tertimpa dan harga ke toko ikut berubah"() {
+    await server.reset();
+    const app = open(newFile(), OWNER);
+    const [product] = await app.inventory.fetchProducts();
+    await server.request(SALES_A, "select sales_pickup_stock(gen_random_uuid(), $1, 200)", [product.id]);
+    const edit = { ...product, factoryPrice: 12_000, salesMargin: 3_000 };
+    await app.inventory.upsertProduct({ ...edit, stockChange: 0 });
+    await app.inventory.upsertProduct({ ...edit, stockChange: 30 });
+    await app.inventory.addWarehouseStock(product.id, 20);
+    const saved = await one("select warehouse_stock s, store_price p from public.products");
+    assert.deepEqual(saved, { s: product.warehouseStock - 150, p: 15_000 });
+    await app.inventory.upsertProduct({ ...edit, id: undefined, name: "Kecap 600", stockChange: 70 });
+    assert.equal((await app.inventory.fetchProducts()).find((p) => p.name === "Kecap 600").warehouseStock, 70);
+    app.kill();
+  },
+
+  async "Setiap pembayaran menyimpan fotonya sendiri dan foto retur tidak menggantikan foto nota"() {
+    await server.reset();
+    const app = open(newFile());
+    const photo = { uri: "file:///nota.jpg", base64: "Zm90bw==" };
+    const { id } = await createNote(app, await loadForm(app), 15, { localPhoto: photo });
+    const item = (await app.notes.fetchNoteDetail(id, { force: true })).items[0];
+    const ids = { noteId: id, noteItemId: item.id, salesId: SALES_A, localPhoto: photo };
+    await app.notes.recordConsignmentPayment({ ...ids, qtyPaid: 5 });
+    await app.notes.recordConsignmentPayment({ ...ids, qtyPaid: 4 });
+    await app.notes.recordReturn({ ...ids, qty: 1, reason: "Pecah" });
+    const { note, payments, returns } = await app.notes.fetchNoteDetail(id, { force: true });
+    assert.equal(new Set(payments.map((p) => p.photoPath)).size, 2);
+    assert.ok(payments.some((p) => p.photoPath === note.photoPath));
+    assert.notEqual(returns[0].photoPath, note.photoPath);
+    app.kill();
+  },
+
+  async "Hapus akun dan toko melaporkan hasil yang sebenarnya"() {
+    await server.reset();
+    const app = open(newFile(), OWNER);
+    const [store] = await app.inventory.fetchStores();
+    app.login(SALES_A);
+    await app.inventory.updateStore({ ...store, name: "Toko Baru" });
+    assert.equal((await app.inventory.fetchStores())[0].name, "Toko Baru");
+    await createNote(app, await loadForm(app), 1);
+    app.login(OWNER);
+    await assert.rejects(app.inventory.deleteStore(store.id), /sudah memiliki nota/);
+    assert.equal(await app.inventory.removeSalesAccount(SALES_A), "deactivated");
+    assert.equal((await app.inventory.fetchActiveSalesAccounts()).find((a) => a.id === SALES_A).isActive, false);
     app.kill();
   },
 };

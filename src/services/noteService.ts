@@ -1,5 +1,5 @@
 import * as Crypto from "expo-crypto";
-import { getActiveUserId } from "@/lib/activeUser";
+import { assertSameAccount, getActiveUserId, onAccountSwitch } from "@/lib/activeUser";
 import { readCache, writeCache } from "@/lib/localStore";
 import { readRemote } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
@@ -28,9 +28,21 @@ let notesCache: readonly NoteWithItems[] = [];
 let ownerSummaryCache: OwnerDashboardSummary | null = null;
 const CACHE_TTL_MS = 30_000;
 let notesFetchedAt = 0;
+let notesFetchedLimit = 0;
 let summaryFetchedAt = 0;
 const detailBase = new Map<string, Snapshot<NoteDetail>>();
 const detailFetchedAt = new Map<string, number>();
+
+onAccountSwitch(() => {
+  notesBase = null;
+  notesCache = [];
+  ownerSummaryCache = null;
+  notesFetchedAt = 0;
+  notesFetchedLimit = 0;
+  summaryFetchedAt = 0;
+  detailBase.clear();
+  detailFetchedAt.clear();
+});
 
 export function invalidateNoteCache(noteId?: string): void {
   notesFetchedAt = 0;
@@ -66,8 +78,11 @@ export function getCachedNotes(): NoteWithItems[] {
 }
 
 async function publishNotes(): Promise<NoteWithItems[]> {
-  const base = notesBase ?? NOTHING_LOADED;
-  notesCache = applyToNotes(base.data, notIncluded(await readActiveQueue(), base));
+  const current = notesBase;
+  const queue = await readActiveQueue();
+  if (notesBase !== current) return publishNotes();
+  const base = current ?? NOTHING_LOADED;
+  notesCache = applyToNotes(base.data, notIncluded(queue, base));
   const snapshot = getCachedNotes();
   noteListeners.forEach((fn) => fn(snapshot));
   return snapshot;
@@ -109,6 +124,7 @@ export function getCachedOwnerDashboardSummary(): OwnerDashboardSummary | null {
 export async function fetchOwnerDashboardSummary(options?: {
   force?: boolean;
 }): Promise<OwnerDashboardSummary | null> {
+  const userId = getActiveUserId();
   if (!ownerSummaryCache) {
     const warm = await readCache<OwnerDashboardSummary>("owner", "dashboard_summary").catch(() => null);
     if (warm) ownerSummaryCache = warm;
@@ -122,6 +138,7 @@ export async function fetchOwnerDashboardSummary(options?: {
       if (error || !data) throw new Error(error?.message || "Ringkasan owner tidak tersedia");
       return data as OwnerDashboardSummary;
     });
+    assertSameAccount(userId);
     ownerSummaryCache = summary;
     summaryFetchedAt = Date.now();
     void writeCache("owner", "dashboard_summary", summary).catch(() => {});
@@ -211,6 +228,7 @@ export async function fetchNotes(options?: FetchNotesOptions): Promise<NoteWithI
     return applyToNotes(older.data, notIncluded(await readActiveQueue(), older), { includeNew: false });
   }
 
+  const userId = getActiveUserId();
   const owner = cacheOwner();
   const activeOnly = options?.activeConsignmentOnly ?? false;
   const cacheKey = activeOnly ? "notes_active_consignment" : "notes_recent";
@@ -221,17 +239,24 @@ export async function fetchNotes(options?: FetchNotesOptions): Promise<NoteWithI
       await publishNotes();
     }
   }
-  if (!activeOnly && notesBase && !options?.force && Date.now() - notesFetchedAt < CACHE_TTL_MS) {
+  const limit = options?.limit ?? 100;
+  const isFresh = Date.now() - notesFetchedAt < CACHE_TTL_MS && limit <= notesFetchedLimit;
+  if (!activeOnly && notesBase && !options?.force && isFresh) {
     return publishNotes();
   }
   let base: Snapshot<readonly NoteWithItems[]>;
   try {
     base = await loadSnapshot(() => readRemote(() => queryNotes(options)));
-    if (!activeOnly) notesFetchedAt = Date.now();
+    assertSameAccount(userId);
+    if (!activeOnly) {
+      notesFetchedAt = Date.now();
+      notesFetchedLimit = limit;
+    }
     void writeCache(owner, cacheKey, base).catch(() => {});
   } catch (err) {
     const cached = await readCache<Snapshot<NoteWithItems[]>>(owner, cacheKey).catch(() => null);
     if (!cached && (await readActiveQueue()).length === 0) throw err;
+    assertSameAccount(userId);
     base = cached ?? NOTHING_LOADED;
   }
 
@@ -308,6 +333,7 @@ export async function fetchNoteDetail(
   noteId: string,
   options?: { force?: boolean }
 ): Promise<NoteDetail> {
+  const userId = getActiveUserId();
   const existing = detailBase.get(noteId);
   const lastAt = detailFetchedAt.get(noteId) ?? 0;
   if (existing && !options?.force && Date.now() - lastAt < CACHE_TTL_MS) {
@@ -317,9 +343,11 @@ export async function fetchNoteDetail(
   let base: Snapshot<NoteDetail> | null = null;
   try {
     base = await loadSnapshot(() => readRemote(() => queryNoteDetail(noteId)));
+    assertSameAccount(userId);
     detailFetchedAt.set(noteId, Date.now());
     void writeCache(cacheOwner(), detailCacheKey(noteId), base).catch(() => {});
   } catch (err) {
+    assertSameAccount(userId);
     base = await savedDetail(noteId);
     if (!base) throw err;
   }
@@ -435,7 +463,7 @@ export async function recordConsignmentPayment(input: {
   salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const paymentId = Crypto.randomUUID();
-  const photoPath = `notes/${input.noteId}.jpg`;
+  const photoPath = `payments/${paymentId}.jpg`;
   const { queued } = await submitOperation({
     userId: input.salesId,
     opKind: "RECORD_PAYMENT",
@@ -450,10 +478,10 @@ export async function recordConsignmentPayment(input: {
     context: itemContext(input.noteId, input.noteItemId),
     localPhoto: input.localPhoto
       ? {
-          id: input.noteId,
+          id: paymentId,
           localUri: input.localPhoto.uri,
           base64: input.localPhoto.base64,
-          folder: "notes",
+          folder: "payments",
           remotePath: photoPath,
         }
       : undefined,
@@ -517,29 +545,4 @@ export async function recordReturn(input: {
   });
   invalidateNoteCache(input.noteId);
   return { id: returnId, queued };
-}
-
-export async function updateNoteStatusAndType(input: {
-  noteId: string;
-  noteType: NoteType;
-  colorStatus: "RED" | "WHITE";
-  lifecycleStatus: "ACTIVE" | "COMPLETED";
-}): Promise<void> {
-  const { error } = await supabase
-    .from("notes")
-    .update({
-      note_type: input.noteType,
-      color_status: input.colorStatus,
-      lifecycle_status: input.lifecycleStatus,
-      cancel_reason: null,
-      cancelled_by: null,
-      cancelled_at: null,
-    })
-    .eq("id", input.noteId);
-  if (error) throw new Error(error.message);
-  invalidateNoteCache(input.noteId);
-  await Promise.all([
-    fetchNotes({ force: true }),
-    fetchNoteDetail(input.noteId, { force: true }),
-  ]);
 }

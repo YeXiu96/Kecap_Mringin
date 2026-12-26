@@ -62,14 +62,28 @@ export function canEditNoteContent(
   return note.creatorSalesId === profile.id && note.lifecycleStatus === "ACTIVE";
 }
 
-/** Sales pembuat atau sales pengganti yang ditugaskan owner boleh menambah pembayaran (append-only). */
+/**
+ * Sales pembuat atau sales pengganti yang ditugaskan owner boleh mencatat pembayaran, penarikan, dan retur.
+ * Owner tidak: uang dan botolnya akan tercatat atas nama owner, yang tidak pernah menyetor.
+ */
 export function canAddNotePayment(
   profile: Profile | null,
   note: Pick<Note, "creatorSalesId" | "assignedSalesId" | "lifecycleStatus" | "noteType">
 ): boolean {
   if (!profile || !profile.isActive) return false;
   if (note.noteType !== "CONSIGNMENT" || note.lifecycleStatus !== "ACTIVE") return false;
-  if (profile.role === "owner") return true;
+  if (profile.role === "owner") return false;
+  return note.creatorSalesId === profile.id || note.assignedSalesId === profile.id;
+}
+
+/** Retur juga berlaku untuk nota bayar di awal yang sudah selesai (barangnya ditukar). */
+export function canRecordReturn(
+  profile: Profile | null,
+  note: Pick<Note, "creatorSalesId" | "assignedSalesId" | "lifecycleStatus" | "noteType">
+): boolean {
+  if (!profile || !profile.isActive || profile.role === "owner") return false;
+  if (note.lifecycleStatus === "CANCELLED") return false;
+  if (note.noteType === "CONSIGNMENT" && note.lifecycleStatus !== "ACTIVE") return false;
   return note.creatorSalesId === profile.id || note.assignedSalesId === profile.id;
 }
 
@@ -84,6 +98,13 @@ export function canCancelNote(
   if (profile.role === "owner") return true;
   if (hasPaymentsOrSettlement) return false;
   return note.creatorSalesId === profile.id;
+}
+
+/** Tanggal YYYY-MM-DD menurut jam HP. toISOString() memakai UTC, jadi sebelum 07.00 WIB masih tanggal kemarin. */
+export function localDateKey(iso: string | Date = new Date()): string {
+  const date = new Date(iso);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** Membandingkan apakah dua ISO timestamp berada pada tanggal kalender lokal yang sama. */

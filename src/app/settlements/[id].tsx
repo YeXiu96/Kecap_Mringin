@@ -85,6 +85,7 @@ export default function VerifySettlementScreen() {
   const stockDiff = settlement.submittedGoodStock - settlement.expectedGoodStock;
   const isCashMatch = cashDiff === 0;
   const isStockMatch = stockDiff === 0;
+  const canConfirm = isCashMatch && isStockMatch && settlement.status !== "CONFIRMED";
 
   return (
     <ScreenFrame>
@@ -192,15 +193,17 @@ export default function VerifySettlementScreen() {
             <Text style={s.primaryBtnText}>Catat Selisih</Text>
           </Pressable>
 
-          <Pressable
-            onPress={() => void handleConfirm()}
-            disabled={submitting}
-            style={s.outlineBtn}
-          >
-            <Text style={s.outlineBtnText}>
-              {submitting ? "Memproses..." : "Konfirmasi Setoran"}
-            </Text>
-          </Pressable>
+          {canConfirm ? (
+            <Pressable
+              onPress={() => void handleConfirm()}
+              disabled={submitting}
+              style={s.outlineBtn}
+            >
+              <Text style={s.outlineBtnText}>
+                {submitting ? "Memproses..." : "Konfirmasi Setoran"}
+              </Text>
+            </Pressable>
+          ) : null}
         </ScrollView>
       </SheetBody>
     </ScreenFrame>

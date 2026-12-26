@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import * as Crypto from "expo-crypto";
-import { getActiveUserId } from "@/lib/activeUser";
+import { assertSameAccount, getActiveUserId, onAccountSwitch } from "@/lib/activeUser";
 import { readCache, writeCache } from "@/lib/localStore";
 import { readRemote } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
@@ -22,12 +22,27 @@ let productsCache: readonly Product[] = [];
 let inventoryCache: readonly SalesInventory[] = [];
 let storesCache: readonly Store[] = [];
 let movementsCache: readonly StockMovement[] = [];
+/** Riwayat yang sedang ditampilkan: milik siapa dan berapa baris yang diminta. */
+let movementsScope: { salesId?: string; limit: number } | null = null;
 let salesAccountsCache: readonly Profile[] = [];
 
 const CACHE_TTL_MS = 30_000;
 const fetchedAt: Record<string, number> = {};
 const isFresh = (key: string, force?: boolean) =>
   !force && fetchedAt[key] !== undefined && Date.now() - fetchedAt[key] < CACHE_TTL_MS;
+
+onAccountSwitch(() => {
+  productsBase = null;
+  inventoryBase = null;
+  inventoryScope = "all";
+  productsCache = [];
+  inventoryCache = [];
+  storesCache = [];
+  movementsCache = [];
+  movementsScope = null;
+  salesAccountsCache = [];
+  for (const key of Object.keys(fetchedAt)) delete fetchedAt[key];
+});
 
 export function subscribeProducts(listener: (products: readonly Product[]) => void): () => void {
   productListeners.add(listener);
@@ -78,8 +93,12 @@ export function getCachedSalesAccounts(): Profile[] {
 }
 
 async function publishProducts(): Promise<Product[]> {
-  if (productsBase) {
-    productsCache = applyToProducts(productsBase.data, notIncluded(await readActiveQueue(), productsBase));
+  const base = productsBase;
+  if (base) {
+    const queue = await readActiveQueue();
+    // Selama antrean dibaca, data dasar bisa diganti request lain atau dikosongkan karena ganti akun.
+    if (productsBase !== base) return publishProducts();
+    productsCache = applyToProducts(base.data, notIncluded(queue, base));
   }
   const snapshot = getCachedProducts();
   productListeners.forEach((fn) => fn(snapshot));
@@ -87,8 +106,11 @@ async function publishProducts(): Promise<Product[]> {
 }
 
 async function publishInventory(): Promise<SalesInventory[]> {
-  if (inventoryBase) {
-    inventoryCache = applyToInventory(inventoryBase.data, notIncluded(await readActiveQueue(), inventoryBase));
+  const base = inventoryBase;
+  if (base) {
+    const queue = await readActiveQueue();
+    if (inventoryBase !== base) return publishInventory();
+    inventoryCache = applyToInventory(base.data, notIncluded(queue, base));
   }
   const snapshot = getCachedSalesInventory();
   inventoryListeners.forEach((fn) => fn(snapshot));
@@ -97,16 +119,24 @@ async function publishInventory(): Promise<SalesInventory[]> {
 
 subscribeQueue(async (event) => {
   if (productsBase) await publishProducts();
-  if (!inventoryBase) return;
-  await publishInventory();
-  if (event === "server") {
-    const salesId = inventoryScope === "all" ? undefined : inventoryScope;
-    void Promise.all([fetchProducts({ force: true }), fetchSalesInventory(salesId, { force: true })]).catch(() => {});
-  }
+  if (inventoryBase) await publishInventory();
+  if (event === "server") void refreshStock().catch(() => {});
 });
 
+/** Mengambil ulang stok dan riwayat yang sedang tampil, setelah transaksi mengubahnya di server. */
+export async function refreshStock(): Promise<void> {
+  const refreshes: Promise<unknown>[] = [];
+  if (inventoryBase) {
+    const salesId = inventoryScope === "all" ? undefined : inventoryScope;
+    refreshes.push(fetchProducts({ force: true }), fetchSalesInventory(salesId, { force: true }));
+  }
+  if (movementsScope) refreshes.push(fetchStockMovements({ ...movementsScope, force: true }));
+  await Promise.all(refreshes);
+}
+
 export async function fetchProducts(options?: { force?: boolean }): Promise<Product[]> {
-  const owner = getActiveUserId() ?? "shared";
+  const userId = getActiveUserId();
+  const owner = userId ?? "shared";
   if (!productsBase) {
     const warm = await readCache<Snapshot<Product[]>>(owner, "products").catch(() => null);
     if (warm) {
@@ -118,7 +148,7 @@ export async function fetchProducts(options?: { force?: boolean }): Promise<Prod
     return publishProducts();
   }
   try {
-    productsBase = await loadSnapshot(() =>
+    const loaded = await loadSnapshot(() =>
       readRemote(async () => {
         const { data, error } = await supabase
           .from("products")
@@ -142,9 +172,12 @@ export async function fetchProducts(options?: { force?: boolean }): Promise<Prod
         }));
       })
     );
+    assertSameAccount(userId);
+    productsBase = loaded;
     fetchedAt.products = Date.now();
-    void writeCache(owner, "products", productsBase).catch(() => {});
+    void writeCache(owner, "products", loaded).catch(() => {});
   } catch (err) {
+    assertSameAccount(userId);
     const cached = await readCache<Snapshot<Product[]>>(owner, "products").catch(() => null);
     if (!cached) throw err;
     productsBase = cached;
@@ -157,54 +190,43 @@ export async function upsertProduct(input: {
   name: string;
   variant: string;
   sizeMl: number;
-  warehouseStock: number;
+  /** Selisih stok gudang yang diubah owner; untuk produk baru, stok awalnya. */
+  stockChange: number;
   factoryPrice: number;
   salesMargin: number;
-  storePrice: number;
   retailPrice: number;
 }): Promise<void> {
   const payload = {
     name: input.name.trim(),
     variant: input.variant.trim(),
     size_ml: input.sizeMl,
-    warehouse_stock: input.warehouseStock,
     factory_price: input.factoryPrice,
     sales_margin: input.salesMargin,
-    store_price: input.storePrice,
+    // Harga ke toko selalu setoran owner + bagian sales, supaya uang yang diterima habis terbagi.
+    store_price: input.factoryPrice + input.salesMargin,
     retail_price: input.retailPrice,
     updated_at: new Date().toISOString(),
   };
 
   const query = input.id
     ? supabase.from("products").update(payload).eq("id", input.id)
-    : supabase.from("products").insert(payload);
+    : supabase.from("products").insert({ ...payload, warehouse_stock: input.stockChange });
 
   const { error } = await query;
   if (error) throw new Error(error.message);
+  if (input.id && input.stockChange !== 0) await adjustWarehouseStock(input.id, input.stockChange);
   await fetchProducts({ force: true });
+}
+
+/** Mengirim selisihnya saja, supaya barang yang baru diambil sales tidak tertimpa angka lama di layar owner. */
+async function adjustWarehouseStock(productId: string, delta: number): Promise<void> {
+  const { error } = await supabase.rpc("adjust_warehouse_stock", { p_product_id: productId, p_delta: delta });
+  if (error) throw new Error(error.message);
 }
 
 export async function addWarehouseStock(productId: string, addQty: number): Promise<void> {
   if (addQty <= 0) throw new Error("Jumlah penambahan stok harus lebih dari 0.");
-  const current = productsCache.find((p) => p.id === productId);
-  let baseStock = current?.warehouseStock;
-  if (baseStock === undefined) {
-    const { data, error } = await supabase
-      .from("products")
-      .select("warehouse_stock")
-      .eq("id", productId)
-      .single();
-    if (error) throw new Error(error.message);
-    baseStock = data.warehouse_stock;
-  }
-  const { error } = await supabase
-    .from("products")
-    .update({
-      warehouse_stock: (baseStock ?? 0) + addQty,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", productId);
-  if (error) throw new Error(error.message);
+  await adjustWarehouseStock(productId, addQty);
   await fetchProducts({ force: true });
 }
 
@@ -212,6 +234,7 @@ export async function fetchSalesInventory(
   salesId?: string,
   options?: { force?: boolean }
 ): Promise<SalesInventory[]> {
+  const userId = getActiveUserId();
   const cacheOwner = salesId ?? "all";
   const cacheKey = `inventory:${cacheOwner}`;
   if (!inventoryBase || inventoryScope !== cacheOwner) {
@@ -243,9 +266,11 @@ export async function fetchSalesInventory(
         }));
       })
     );
+    assertSameAccount(userId);
     fetchedAt[cacheKey] = Date.now();
     void writeCache(cacheOwner, "sales_inventory", base).catch(() => {});
   } catch (err) {
+    assertSameAccount(userId);
     const cached = await readCache<Snapshot<SalesInventory[]>>(cacheOwner, "sales_inventory").catch(() => null);
     if (!cached) throw err;
     base = cached;
@@ -256,6 +281,7 @@ export async function fetchSalesInventory(
 }
 
 export async function fetchActiveSalesAccounts(options?: { force?: boolean }): Promise<Profile[]> {
+  const userId = getActiveUserId();
   if (salesAccountsCache.length === 0) {
     const warm = await readCache<Profile[]>("owner", "sales_accounts").catch(() => null);
     if (warm && warm.length > 0) salesAccountsCache = warm;
@@ -280,11 +306,13 @@ export async function fetchActiveSalesAccounts(options?: { force?: boolean }): P
         createdAt: row.created_at,
       }));
     });
+    assertSameAccount(userId);
     salesAccountsCache = list;
     fetchedAt.sales_accounts = Date.now();
     void writeCache("owner", "sales_accounts", list).catch(() => {});
     return getCachedSalesAccounts();
   } catch (err) {
+    assertSameAccount(userId);
     if (salesAccountsCache.length > 0) return getCachedSalesAccounts();
     const cached = await readCache<Profile[]>("owner", "sales_accounts").catch(() => null);
     if (!cached) throw err;
@@ -353,15 +381,10 @@ export async function updateSalesAccountName(userId: string, fullName: string): 
 }
 
 export async function removeSalesAccount(userId: string): Promise<"deleted" | "deactivated"> {
-  const { error } = await supabase.from("profiles").delete().eq("id", userId);
-  if (!error) {
-    salesAccountsCache = salesAccountsCache.filter((a) => a.id !== userId);
-    void writeCache("owner", "sales_accounts", salesAccountsCache).catch(() => {});
-    return "deleted";
-  }
-  // Jika sudah punya riwayat nota/setoran, nonaktifkan akun agar data historis tetap aman
-  await setAccountActiveStatus(userId, false);
-  return "deactivated";
+  const { data, error } = await supabase.rpc("owner_delete_sales_account", { p_user_id: userId });
+  if (error) throw new Error(error.message);
+  await fetchActiveSalesAccounts({ force: true });
+  return data as "deleted" | "deactivated";
 }
 
 export async function transferWarehouseToSales(
@@ -394,7 +417,7 @@ export async function salesPickupStock(input: {
     entityId: movementId,
     payload: { p_movement_id: movementId, p_product_id: input.productId, p_qty: input.qty },
   });
-  if (!queued) void fetchStockMovements({ salesId: input.salesId }).catch(() => {});
+  if (!queued) void fetchStockMovements({ salesId: input.salesId, force: true }).catch(() => {});
   return { id: movementId, queued };
 }
 
@@ -410,7 +433,7 @@ export async function salesReturnToWarehouse(input: {
     entityId: movementId,
     payload: { p_movement_id: movementId, p_product_id: input.productId, p_qty: input.qty },
   });
-  if (!queued) void fetchStockMovements({ salesId: input.salesId }).catch(() => {});
+  if (!queued) void fetchStockMovements({ salesId: input.salesId, force: true }).catch(() => {});
   return { id: movementId, queued };
 }
 
@@ -424,7 +447,11 @@ export async function cancelStockMovementSameDay(
     p_reason: reason,
   });
   if (error) throw new Error(error.message);
-  await Promise.all([fetchProducts(), fetchSalesInventory(salesId), fetchStockMovements({ salesId })]);
+  await Promise.all([
+    fetchProducts({ force: true }),
+    fetchSalesInventory(salesId, { force: true }),
+    fetchStockMovements({ salesId, force: true }),
+  ]);
 }
 
 export async function fetchStockMovements(filter?: {
@@ -432,8 +459,11 @@ export async function fetchStockMovements(filter?: {
   limit?: number;
   force?: boolean;
 }): Promise<StockMovement[]> {
+  const userId = getActiveUserId();
   const cacheOwner = filter?.salesId ?? "all";
   const cacheKey = `movements:${cacheOwner}`;
+  const limit = filter?.limit ?? 200;
+  const isLoaded = movementsScope?.salesId === filter?.salesId && limit <= (movementsScope?.limit ?? 0);
   if (movementsCache.length === 0) {
     const warm = await readCache<StockMovement[]>(cacheOwner, "stock_movements").catch(() => null);
     if (warm && warm.length > 0) {
@@ -442,16 +472,16 @@ export async function fetchStockMovements(filter?: {
       movementListeners.forEach((fn) => fn(warmSnap));
     }
   }
-  if (movementsCache.length > 0 && isFresh(cacheKey, filter?.force)) {
+  if (isLoaded && isFresh(cacheKey, filter?.force)) {
     return getCachedStockMovements();
   }
   try {
-    movementsCache = await readRemote(async () => {
+    const loaded = await readRemote(async () => {
       let query = supabase
         .from("stock_movements")
         .select("*")
         .order("created_at", { ascending: false })
-        .limit(filter?.limit ?? 200);
+        .limit(limit);
 
       if (filter?.salesId) query = query.eq("sales_id", filter.salesId);
 
@@ -472,9 +502,13 @@ export async function fetchStockMovements(filter?: {
         createdAt: row.created_at,
       }));
     });
+    assertSameAccount(userId);
+    movementsCache = loaded;
+    movementsScope = { salesId: filter?.salesId, limit };
     fetchedAt[cacheKey] = Date.now();
-    void writeCache(cacheOwner, "stock_movements", movementsCache).catch(() => {});
+    void writeCache(cacheOwner, "stock_movements", loaded).catch(() => {});
   } catch (err) {
+    assertSameAccount(userId);
     const cached = await readCache<StockMovement[]>(cacheOwner, "stock_movements").catch(() => null);
     if (!cached) throw err;
     movementsCache = cached;
@@ -486,6 +520,7 @@ export async function fetchStockMovements(filter?: {
 }
 
 export async function fetchStores(options?: { force?: boolean }): Promise<Store[]> {
+  const userId = getActiveUserId();
   if (storesCache.length === 0) {
     const warm = await readCache<Store[]>("shared", "stores").catch(() => null);
     if (warm && warm.length > 0) {
@@ -498,7 +533,7 @@ export async function fetchStores(options?: { force?: boolean }): Promise<Store[
     return getCachedStores();
   }
   try {
-    storesCache = await readRemote(async () => {
+    const loaded = await readRemote(async () => {
       const { data, error } = await supabase
         .from("stores")
         .select("*")
@@ -516,9 +551,12 @@ export async function fetchStores(options?: { force?: boolean }): Promise<Store[
         createdAt: row.created_at,
       }));
     });
+    assertSameAccount(userId);
+    storesCache = loaded;
     fetchedAt.stores = Date.now();
-    void writeCache("shared", "stores", storesCache).catch(() => {});
+    void writeCache("shared", "stores", loaded).catch(() => {});
   } catch (err) {
+    assertSameAccount(userId);
     const cached = await readCache<Store[]>("shared", "stores").catch(() => null);
     if (!cached) throw err;
     storesCache = cached;

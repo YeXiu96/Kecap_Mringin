@@ -24,7 +24,7 @@ import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { calculateExpectedSettlement, reconcileCashFormula } from "@/services/calculationService";
-import { calculateRemainingConsignment } from "@/services/domainRules";
+import { calculateRemainingConsignment, isSameCalendarDay } from "@/services/domainRules";
 import {
   fetchActiveSalesAccounts,
   fetchSalesInventory,
@@ -66,9 +66,6 @@ export default function SettlementsScreen() {
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>("ALL");
   const [refreshing, setRefreshing] = useState(false);
 
-  const [cashInput, setCashInput] = useState("");
-  const [goodInput, setGoodInput] = useState("");
-  const [damagedInput, setDamagedInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -94,10 +91,6 @@ export default function SettlementsScreen() {
         setInventory(inv);
         setMovements(movs);
         setNotes(nts);
-        const expected = calculateExpectedSettlement(payments, inv);
-        setCashInput(String(expected.expectedCash));
-        setGoodInput(String(expected.expectedGoodStock));
-        setDamagedInput(String(expected.expectedDamagedStock));
       }
     } catch (err: any) {
       console.warn("Gagal memuat setoran:", err?.message);
@@ -132,13 +125,12 @@ export default function SettlementsScreen() {
   );
 
   const salesDailyRekap = useMemo(() => {
-    const todayKey = new Date().toISOString().slice(0, 10);
     let takenBottles = 0;
     let withdrawnBottles = 0;
     let deliveredBottles = 0;
 
     for (const m of movements) {
-      if (m.cancelledAt || !m.createdAt.startsWith(todayKey)) continue;
+      if (m.cancelledAt || !isSameCalendarDay(m.createdAt)) continue;
       if (m.movementType === "WAREHOUSE_TO_SALES" || m.movementType === "SALES_PICKUP") {
         takenBottles += m.qty;
       } else if (m.movementType === "CONSIGNMENT_RETURN_GOOD") {
@@ -158,7 +150,7 @@ export default function SettlementsScreen() {
         entry.note.noteType !== "CONSIGNMENT" ||
         entry.note.lifecycleStatus !== "ACTIVE" ||
         entry.note.colorStatus !== "RED" ||
-        !entry.note.createdAt.startsWith(todayKey)
+        !isSameCalendarDay(entry.note.createdAt)
       ) {
         continue;
       }

@@ -43,11 +43,11 @@ export default function NotesListScreen() {
 
   const PAGE_SIZE = 50;
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
       const [nts, stList, unsettled] = await Promise.all([
-        fetchNotes({ limit: PAGE_SIZE }),
-        fetchStores(),
+        fetchNotes({ limit: PAGE_SIZE, force }),
+        fetchStores({ force }),
         isOwner ? fetchUnsettledPayments().catch(() => [] as NotePayment[]) : Promise.resolve([] as NotePayment[]),
       ]);
       setNotes(nts);
@@ -89,7 +89,7 @@ export default function NotesListScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadData();
+      await loadData(true);
     } finally {
       setRefreshing(false);
     }
