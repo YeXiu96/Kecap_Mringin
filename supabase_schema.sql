@@ -193,6 +193,11 @@ create policy "stores_update_active_users"
   using (public.is_active_user())
   with check (public.is_active_user());
 
+drop policy if exists "stores_delete_active_users" on public.stores;
+create policy "stores_delete_active_users"
+  on public.stores for delete
+  using (public.is_active_user());
+
 create table if not exists public.sales_inventory (
   sales_id uuid not null references public.profiles(id),
   product_id uuid not null references public.products(id),
@@ -832,7 +837,13 @@ begin
       );
     end if;
 
-    insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
+    if p_photo_path is not null then
+    update public.notes
+    set photo_path = p_photo_path
+    where id = p_note_id;
+  end if;
+
+  insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
     values (
       v_product.id, v_uid, p_store_id, p_note_id,
       case when p_note_type = 'UPFRONT' then 'SOLD_UPFRONT' else 'CONSIGNMENT_OUT' end,
@@ -948,6 +959,12 @@ begin
     p_qty_paid * v_item.sales_margin_snapshot,
     v_uid, null, p_photo_path
   );
+
+  if p_photo_path is not null then
+    update public.notes
+    set photo_path = p_photo_path
+    where id = p_note_id;
+  end if;
 
   insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
   values (v_item.product_id, v_uid, v_note.store_id, p_note_id, 'CONSIGNMENT_SOLD', p_qty_paid, v_uid);
@@ -1127,6 +1144,12 @@ begin
     p_return_id, p_note_id, p_note_item_id, v_note.store_id, v_uid,
     p_qty, trim(p_reason), v_resolution, p_photo_path
   );
+
+  if p_photo_path is not null then
+    update public.notes
+    set photo_path = p_photo_path
+    where id = p_note_id;
+  end if;
 
   insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
   values (v_item.product_id, v_uid, v_note.store_id, p_note_id, 'RETURN_DAMAGED', p_qty, v_uid);
@@ -1349,7 +1372,13 @@ begin
           set good_qty = public.sales_inventory.good_qty + v_restore_qty,
               updated_at = now();
 
-        insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
+        if p_photo_path is not null then
+    update public.notes
+    set photo_path = p_photo_path
+    where id = p_note_id;
+  end if;
+
+  insert into public.stock_movements (product_id, sales_id, store_id, note_id, movement_type, qty, created_by)
         values (v_item.product_id, v_note.creator_sales_id, v_note.store_id, p_note_id, 'CONSIGNMENT_RETURN_GOOD', v_restore_qty, v_uid);
       end if;
     end loop;

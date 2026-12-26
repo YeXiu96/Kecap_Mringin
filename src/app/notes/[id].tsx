@@ -71,9 +71,6 @@ export default function NoteDetailScreen() {
       setDetail(data);
       const paths = new Set<string>();
       if (data.note.photoPath) paths.add(data.note.photoPath);
-      data.payments.forEach((p) => {
-        if (p.photoPath) paths.add(p.photoPath);
-      });
       data.returns.forEach((r) => {
         if (r.photoPath) paths.add(r.photoPath);
       });
@@ -465,11 +462,6 @@ export default function NoteDetailScreen() {
                     <Text style={s.meta}>
                       {formatShortTime(p.paidAt)} • {p.settlementId ? "Sudah disetor" : "Belum disetor"}
                     </Text>
-                    {p.photoPath && signedUrls[p.photoPath] ? (
-                      <Pressable onPress={() => setPreviewPhotoUrl(signedUrls[p.photoPath!])}>
-                        <Text style={s.photoLink}>Lihat foto nota putih</Text>
-                      </Pressable>
-                    ) : null}
                   </View>
                   <Text style={[s.itemPrice, { color: C.success }]}>{formatRupiah(p.amountReceived)}</Text>
                 </View>

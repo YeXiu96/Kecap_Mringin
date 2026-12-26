@@ -435,7 +435,7 @@ export async function recordConsignmentPayment(input: {
   salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const paymentId = Crypto.randomUUID();
-  const photoPath = `payments/${paymentId}.jpg`;
+  const photoPath = `notes/${input.noteId}.jpg`;
   const { queued } = await submitOperation({
     userId: input.salesId,
     opKind: "RECORD_PAYMENT",
@@ -450,10 +450,10 @@ export async function recordConsignmentPayment(input: {
     context: itemContext(input.noteId, input.noteItemId),
     localPhoto: input.localPhoto
       ? {
-          id: paymentId,
+          id: input.noteId,
           localUri: input.localPhoto.uri,
           base64: input.localPhoto.base64,
-          folder: "payments",
+          folder: "notes",
           remotePath: photoPath,
         }
       : undefined,

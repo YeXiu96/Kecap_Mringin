@@ -599,7 +599,15 @@ export async function updateStorePhoto(id: string, photoPath: string): Promise<v
 }
 
 export async function deleteStore(id: string): Promise<void> {
-  const { error } = await supabase.from("stores").delete().eq("id", id);
-  if (error) throw new Error("Toko yang sudah memiliki nota tidak dapat dihapus.");
+  const { data, error } = await supabase.from("stores").delete().eq("id", id).select("id");
+  if (error) {
+    if (error.code === "23503") {
+      throw new Error("Toko yang sudah memiliki nota tidak dapat dihapus.");
+    }
+    throw new Error(error.message);
+  }
+  if (!data || data.length === 0) {
+    throw new Error("Hapus toko ditolak oleh izin database (RLS). Pastikan policy stores_delete_active_users sudah dijalankan.");
+  }
   await fetchStores({ force: true });
 }

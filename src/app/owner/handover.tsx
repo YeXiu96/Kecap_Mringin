@@ -21,8 +21,8 @@ import {
   getCachedStores,
 } from "@/services/inventoryService";
 import { fetchNotes, getCachedNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
-import { handoverNoteAssignment } from "@/services/settlementService";
-import { Profile, Store } from "@/types/domain";
+import { fetchUnsettledPayments, handoverNoteAssignment } from "@/services/settlementService";
+import { NotePayment, Profile, Store } from "@/types/domain";
 
 const C = WireframeTheme.colors;
 
@@ -35,6 +35,7 @@ export default function OwnerTagihanScreen() {
   const [notes, setNotes] = useState<NoteWithItems[]>(() => getCachedNotes());
   const [stores, setStores] = useState<Store[]>(() => getCachedStores());
   const [salesAccounts, setSalesAccounts] = useState<Profile[]>(() => getCachedSalesAccounts());
+  const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
   const [selectedSalesId, setSelectedSalesId] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "COMPLETED" | "CANCELLED">("ALL");
   const [refreshing, setRefreshing] = useState(false);
@@ -44,14 +45,16 @@ export default function OwnerTagihanScreen() {
 
   const loadData = useCallback(async (force = false) => {
     try {
-      const [nts, stList, accs] = await Promise.all([
+      const [nts, stList, accs, unsettled] = await Promise.all([
         fetchNotes({ limit: 200, force }),
         fetchStores({ force }),
         fetchActiveSalesAccounts({ force }),
+        fetchUnsettledPayments().catch(() => [] as NotePayment[]),
       ]);
       setNotes(nts);
       setStores(stList);
       setSalesAccounts(accs);
+      setUnsettledPayments(unsettled);
     } catch (err: any) {
       console.warn("Gagal memuat tagihan:", err?.message);
     }
@@ -76,6 +79,10 @@ export default function OwnerTagihanScreen() {
   const storeMap = useMemo(() => new Map(stores.map((st) => [st.id, st.name])), [stores]);
   const salesMap = useMemo(() => new Map(salesAccounts.map((a) => [a.id, a.fullName])), [salesAccounts]);
   const activeSales = useMemo(() => salesAccounts.filter((a) => a.isActive), [salesAccounts]);
+  const unsettledNoteIds = useMemo(
+    () => new Set(unsettledPayments.map((p) => p.noteId)),
+    [unsettledPayments]
+  );
 
   const activeBillings = useMemo(() => {
     return notes.filter((entry) => {
@@ -194,6 +201,7 @@ export default function OwnerTagihanScreen() {
             const isCancelled = item.note.lifecycleStatus === "CANCELLED";
             const isCompleted = item.note.lifecycleStatus === "COMPLETED";
             const isRed = item.note.colorStatus === "RED" && !isCancelled;
+            const showUnsettledBadge = !isCancelled && !isRed && unsettledNoteIds.has(item.note.id);
             const displayVal = isCompleted
               ? item.items.reduce((sum, it) => sum + it.qtyPaid * it.storePriceSnapshot, 0)
               : remValue;
@@ -220,32 +228,39 @@ export default function OwnerTagihanScreen() {
                       >
                         {storeMap.get(item.note.storeId) ?? "Toko"}
                       </Text>
-                      <View
-                        style={[
-                          s.badge,
-                          isCancelled
-                            ? { backgroundColor: C.muted }
-                            : isRed
-                              ? { backgroundColor: C.error }
-                              : isCompleted
-                                ? { backgroundColor: C.success }
-                                : s.whiteBadge,
-                        ]}
-                      >
-                        <Text
+                      <View style={s.badgeCol}>
+                        <View
                           style={[
-                            s.badgeText,
-                            isCancelled || isRed || isCompleted ? { color: C.onPrimary } : { color: C.onSurface },
+                            s.badge,
+                            isCancelled
+                              ? { backgroundColor: C.muted }
+                              : isRed
+                                ? { backgroundColor: C.error }
+                                : isCompleted
+                                  ? { backgroundColor: C.success }
+                                  : s.whiteBadge,
                           ]}
                         >
-                          {isCancelled
-                            ? "Batal"
-                            : isRed
-                              ? "Nota Merah"
-                              : isCompleted
-                                ? "Lunas"
-                                : "Nota Putih"}
-                        </Text>
+                          <Text
+                            style={[
+                              s.badgeText,
+                              isCancelled || isRed || isCompleted ? { color: C.onPrimary } : { color: C.onSurface },
+                            ]}
+                          >
+                            {isCancelled
+                              ? "Batal"
+                              : isRed
+                                ? "Nota Merah"
+                                : isCompleted
+                                  ? "Lunas"
+                                  : "Nota Putih"}
+                          </Text>
+                        </View>
+                        {showUnsettledBadge ? (
+                          <View style={[s.badge, s.unsettledBadge]}>
+                            <Text style={[s.badgeText, { color: C.onWarning }]}>Belum Setor</Text>
+                          </View>
+                        ) : null}
                       </View>
                     </View>
                     <Text style={s.meta}>
@@ -399,10 +414,17 @@ const s = StyleSheet.create({
     color: C.onSurface,
     flexShrink: 1,
   },
+  badgeCol: {
+    alignItems: "flex-end",
+    gap: 4,
+  },
   badge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 9999,
+  },
+  unsettledBadge: {
+    backgroundColor: C.warningBg,
   },
   whiteBadge: {
     backgroundColor: C.card,

@@ -15,7 +15,8 @@ import { useAuth } from "@/context/AuthContext";
 import { calculateRemainingConsignment } from "@/services/domainRules";
 import { fetchStores, getCachedStores } from "@/services/inventoryService";
 import { fetchNotes, getCachedNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
-import { Store } from "@/types/domain";
+import { fetchUnsettledPayments } from "@/services/settlementService";
+import { NotePayment, Store } from "@/types/domain";
 
 const C = WireframeTheme.colors;
 
@@ -28,6 +29,7 @@ export default function NotesListScreen() {
 
   const [notes, setNotes] = useState<NoteWithItems[]>(() => getCachedNotes());
   const [stores, setStores] = useState<Store[]>(() => getCachedStores());
+  const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
   const [filter, setFilter] = useState<NoteFilter>(
     params.filter === "RED"
       ? "RED"
@@ -43,14 +45,19 @@ export default function NotesListScreen() {
 
   const loadData = useCallback(async () => {
     try {
-      const [nts, stList] = await Promise.all([fetchNotes({ limit: PAGE_SIZE }), fetchStores()]);
+      const [nts, stList, unsettled] = await Promise.all([
+        fetchNotes({ limit: PAGE_SIZE }),
+        fetchStores(),
+        isOwner ? fetchUnsettledPayments().catch(() => [] as NotePayment[]) : Promise.resolve([] as NotePayment[]),
+      ]);
       setNotes(nts);
       setHasMore(nts.length >= PAGE_SIZE);
       setStores(stList);
+      setUnsettledPayments(unsettled);
     } catch (err: any) {
       console.warn("Gagal memuat daftar nota:", err?.message);
     }
-  }, []);
+  }, [isOwner]);
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore || notes.length === 0) return;
@@ -89,6 +96,10 @@ export default function NotesListScreen() {
   };
 
   const storeMap = useMemo(() => new Map(stores.map((st) => [st.id, st.name])), [stores]);
+  const unsettledNoteIds = useMemo(
+    () => new Set(unsettledPayments.map((p) => p.noteId)),
+    [unsettledPayments]
+  );
 
   const activeSummary = useMemo(() => {
     const active = notes.filter(
@@ -192,6 +203,8 @@ export default function NotesListScreen() {
             const isRed = !isCancelled && item.note.colorStatus === "RED";
             const isWhitePartial = !isCancelled && !isUpfront && totalPaid > 0 && totalRem > 0;
             const isConsignmentDone = !isCancelled && !isUpfront && totalRem === 0;
+            const showUnsettledBadge =
+              isOwner && !isCancelled && !isRed && unsettledNoteIds.has(item.note.id);
 
             const valueCaption = isCancelled
               ? "Dibatalkan"
@@ -237,28 +250,35 @@ export default function NotesListScreen() {
                       <Text style={[s.storeName, isCancelled && s.strike]} numberOfLines={1}>
                         {storeMap.get(item.note.storeId) ?? "Toko"}
                       </Text>
-                      <View
-                        style={[
-                          s.badge,
-                          isCancelled
-                            ? { backgroundColor: C.outline }
-                            : isRed
-                              ? { backgroundColor: C.error }
-                              : s.whiteBadge,
-                        ]}
-                      >
-                        <Text
+                      <View style={s.badgeCol}>
+                        <View
                           style={[
-                            s.badgeText,
+                            s.badge,
                             isCancelled
-                              ? { color: C.muted }
+                              ? { backgroundColor: C.outline }
                               : isRed
-                                ? { color: C.onPrimary }
-                                : { color: C.onSurface },
+                                ? { backgroundColor: C.error }
+                                : s.whiteBadge,
                           ]}
                         >
-                          {isCancelled ? "Batal" : isRed ? "Nota Merah" : "Nota Putih"}
-                        </Text>
+                          <Text
+                            style={[
+                              s.badgeText,
+                              isCancelled
+                                ? { color: C.muted }
+                                : isRed
+                                  ? { color: C.onPrimary }
+                                  : { color: C.onSurface },
+                            ]}
+                          >
+                            {isCancelled ? "Batal" : isRed ? "Nota Merah" : "Nota Putih"}
+                          </Text>
+                        </View>
+                        {showUnsettledBadge ? (
+                          <View style={[s.badge, s.unsettledBadge]}>
+                            <Text style={[s.badgeText, { color: C.onWarning }]}>Belum Setor</Text>
+                          </View>
+                        ) : null}
                       </View>
                     </View>
 
@@ -417,10 +437,17 @@ const s = StyleSheet.create({
     fontFamily: FontFamily.bodyRegular,
     color: C.muted,
   },
+  badgeCol: {
+    alignItems: "flex-end",
+    gap: 4,
+  },
   badge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 9999,
+  },
+  unsettledBadge: {
+    backgroundColor: C.warningBg,
   },
   whiteBadge: {
     backgroundColor: C.card,
