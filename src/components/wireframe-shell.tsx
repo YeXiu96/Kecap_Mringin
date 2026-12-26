@@ -1,5 +1,20 @@
-import React, { ReactNode } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import React, { ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  BottomSheetBackdrop,
+  BottomSheetBackdropProps,
+  BottomSheetModal,
+  BottomSheetModalProvider,
+  BottomSheetScrollView,
+} from "@gorhom/bottom-sheet";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Href, router } from "expo-router";
 import { AppIcon, AppIconName } from "@/components/app-icon";
 import { FontFamily, WireframeTheme } from "@/constants/theme";
@@ -9,7 +24,9 @@ const C = WireframeTheme.colors;
 export function ScreenFrame({ children }: { children: ReactNode }) {
   return (
     <View style={s.backdrop}>
-      <View style={s.mobileFrame}>{children}</View>
+      <View style={s.mobileFrame}>
+        <BottomSheetModalProvider>{children}</BottomSheetModalProvider>
+      </View>
     </View>
   );
 }
@@ -35,6 +52,7 @@ export function BlueHeader({
   accentColor?: string;
   actions?: HeaderAction[];
 }) {
+  const insets = useSafeAreaInsets();
   const handleBack = () => {
     if (onBack) {
       onBack();
@@ -46,7 +64,15 @@ export function BlueHeader({
   };
 
   return (
-    <View style={[s.header, { backgroundColor: accentColor }]}>
+    <View
+      style={[
+        s.header,
+        {
+          backgroundColor: accentColor,
+          paddingTop: Math.max(insets.top + 12, Platform.OS === "ios" ? 54 : 28),
+        },
+      ]}
+    >
       <View style={s.headerLeft}>
         {showBack && (
           <Pressable
@@ -88,6 +114,15 @@ export function BlueHeader({
 }
 
 export function SheetBody({ children }: { children: ReactNode }) {
+  if (Platform.OS === "ios") {
+    return (
+      <View style={s.sheet}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+          {children}
+        </KeyboardAvoidingView>
+      </View>
+    );
+  }
   return <View style={s.sheet}>{children}</View>;
 }
 
@@ -100,35 +135,69 @@ export function FormSheetModal({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const insets = useSafeAreaInsets();
+  const sheetRef = useRef<BottomSheetModal>(null);
+  const wasVisible = useRef(false);
+  const snapPoints = useMemo(() => ["75%", "92%"], []);
+
+  useEffect(() => {
+    if (visible && !wasVisible.current) {
+      wasVisible.current = true;
+      sheetRef.current?.present();
+    } else if (!visible && wasVisible.current) {
+      wasVisible.current = false;
+      sheetRef.current?.dismiss();
+    }
+  }, [visible]);
+
+  const handleDismiss = useCallback(() => {
+    wasVisible.current = false;
+    onClose();
+  }, [onClose]);
+
+  const renderBackdrop = useCallback(
+    (props: BottomSheetBackdropProps) => (
+      <BottomSheetBackdrop
+        {...props}
+        appearsOnIndex={0}
+        disappearsOnIndex={-1}
+        pressBehavior="close"
+        opacity={0.45}
+      />
+    ),
+    []
+  );
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
+    <BottomSheetModal
+      ref={sheetRef}
+      index={0}
+      snapPoints={snapPoints}
+      enableDynamicSizing={false}
+      enablePanDownToClose
+      keyboardBehavior="interactive"
+      keyboardBlurBehavior="restore"
+      android_keyboardInputMode="adjustResize"
+      onDismiss={handleDismiss}
+      backdropComponent={renderBackdrop}
+      backgroundStyle={s.modalSheet}
+      handleIndicatorStyle={s.modalHandle}
     >
-      <KeyboardAvoidingView
-        behavior={process.env.EXPO_OS === "ios" ? "padding" : undefined}
-        style={s.modalRoot}
+      <BottomSheetScrollView
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 12, 20) }}
       >
-        <Pressable
-          accessibilityLabel="Tutup"
-          onPress={onClose}
-          style={s.modalBackdrop}
-        />
-        <View style={s.modalSheet}>
-          <View style={s.modalHandle} />
-          {children}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        {children}
+      </BottomSheetScrollView>
+    </BottomSheetModal>
   );
 }
 
 export type OwnerTabKey = "ringkasan" | "stok" | "setoran" | "tagihan" | "lainnya";
 
 export function OwnerBottomNav({ active }: { active: OwnerTabKey }) {
+  const insets = useSafeAreaInsets();
   const tabs: { key: OwnerTabKey; icon: AppIconName; label: string; route: Href }[] = [
     { key: "ringkasan", icon: "dashboard", label: "Ringkasan", route: "/" },
     { key: "stok", icon: "inventory", label: "Stok", route: "/owner/products" },
@@ -139,7 +208,7 @@ export function OwnerBottomNav({ active }: { active: OwnerTabKey }) {
 
   return (
     <View style={s.bottomNavWrap}>
-      <View style={s.bottomNav}>
+      <View style={[s.bottomNav, { paddingBottom: Math.max(insets.bottom + 8, Platform.OS === "ios" ? 22 : 12) }]}>
         {tabs.map((tab) => {
           const isActive = active === tab.key;
           return (
@@ -164,9 +233,10 @@ export function OwnerBottomNav({ active }: { active: OwnerTabKey }) {
 export type SalesTabKey = "beranda" | "toko" | "distribusi" | "nota" | "setoran";
 
 export function SalesBottomNav({ active }: { active: SalesTabKey }) {
+  const insets = useSafeAreaInsets();
   return (
     <View style={s.bottomNavWrap}>
-      <View style={s.bottomNav}>
+      <View style={[s.bottomNav, { paddingBottom: Math.max(insets.bottom + 8, Platform.OS === "ios" ? 22 : 12) }]}>
         <Pressable
           onPress={() => active !== "beranda" && router.replace("/")}
           style={[s.navItem, active === "beranda" && s.navItemActive]}
@@ -366,32 +436,15 @@ const s = StyleSheet.create({
     color: C.onSurface,
     marginTop: 2,
   },
-  modalRoot: {
-    flex: 1,
-    justifyContent: "flex-end",
-    alignItems: "center",
-  },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(29, 39, 92, 0.45)",
-  },
   modalSheet: {
-    width: "100%",
-    maxWidth: 480,
-    maxHeight: "90%",
     backgroundColor: C.card,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingBottom: process.env.EXPO_OS === "ios" ? 24 : 8,
-    overflow: "hidden",
   },
   modalHandle: {
-    alignSelf: "center",
     width: 36,
     height: 4,
     borderRadius: 2,
     backgroundColor: C.outline,
-    marginTop: 10,
-    marginBottom: 2,
   },
 });

@@ -24,10 +24,12 @@ import {
 import { getSignedPhotoUrl, pickCompressedPhoto } from "@/services/mediaService";
 import {
   fetchNoteDetail,
+  getCachedNoteDetail,
   NoteDetail,
   recordConsignmentPayment,
   recordReturn,
   subscribeNotes,
+  updateNoteStatusAndType,
   withdrawConsignmentStock,
 } from "@/services/noteService";
 import { isLocalItem } from "@/services/pendingOperations";
@@ -42,14 +44,14 @@ function showMsg(title: string, msg: string) {
   else Alert.alert(title, msg);
 }
 
-type ModalKind = "payment" | "withdraw" | "return" | "cancel" | null;
+type ModalKind = "payment" | "withdraw" | "return" | "cancel" | "editStatus" | null;
 
 export default function NoteDetailScreen() {
   const { profile } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
 
-  const [detail, setDetail] = useState<NoteDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [detail, setDetail] = useState<NoteDetail | null>(() => (id ? getCachedNoteDetail(id) : null));
+  const [loading, setLoading] = useState(() => !(id ? getCachedNoteDetail(id) : null));
   const [modalKind, setModalKind] = useState<ModalKind>(null);
   const [targetItem, setTargetItem] = useState<NoteItem | null>(null);
 
@@ -60,10 +62,10 @@ export default function NoteDetailScreen() {
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadDetail = useCallback(async () => {
+  const loadDetail = useCallback(async (force = false) => {
     if (!id) return;
     try {
-      const data = await fetchNoteDetail(id);
+      const data = await fetchNoteDetail(id, { force });
       setDetail(data);
       const paths = new Set<string>();
       if (data.note.photoPath) paths.add(data.note.photoPath);
@@ -125,8 +127,13 @@ export default function NoteDetailScreen() {
         }
         await cancelNote(detail.note.id, reasonInput.trim());
         setModalKind(null);
-        await loadDetail();
+        await loadDetail(true);
         showMsg("Nota Dibatalkan", "Status nota diperbarui menjadi Batal.");
+        return;
+      }
+
+      if (modalKind === "editStatus") {
+        setModalKind(null);
         return;
       }
 
@@ -219,6 +226,32 @@ export default function NoteDetailScreen() {
   const canPay = canAddNotePayment(profile, note) && totalRemaining > 0;
   const hasPaymentsOrSettlement = payments.length > 0;
   const canCancel = !note.syncState && canCancelNote(profile, note, hasPaymentsOrSettlement);
+  const canEditNote =
+    Boolean(profile?.isActive) &&
+    (profile?.role === "owner" || profile?.id === note.creatorSalesId);
+
+  const handleChangeStatus = async (
+    nextType: "CONSIGNMENT" | "UPFRONT",
+    nextColor: "RED" | "WHITE",
+    nextLifecycle: "ACTIVE" | "COMPLETED"
+  ) => {
+    setBusy(true);
+    try {
+      await updateNoteStatusAndType({
+        noteId: note.id,
+        noteType: nextType,
+        colorStatus: nextColor,
+        lifecycleStatus: nextLifecycle,
+      });
+      setModalKind(null);
+      await loadDetail(true);
+      showMsg("Berhasil", `Status nota diubah menjadi ${nextColor === "RED" ? "Nota Merah" : "Nota Putih"}.`);
+    } catch (err: any) {
+      showMsg("Gagal Mengubah Nota", err?.message || "Terjadi kesalahan.");
+    } finally {
+      setBusy(false);
+    }
+  };
   const isUnsentNote = items.some(isLocalItem);
 
   const handleDiscardFailed = async () => {
@@ -365,7 +398,34 @@ export default function NoteDetailScreen() {
 
             {items.map((item) => {
               const rem = calculateRemainingConsignment(item);
-              return (
+              const canEditNote =
+    Boolean(profile?.isActive) &&
+    (profile?.role === "owner" || profile?.id === note.creatorSalesId);
+
+  const handleChangeStatus = async (
+    nextType: "CONSIGNMENT" | "UPFRONT",
+    nextColor: "RED" | "WHITE",
+    nextLifecycle: "ACTIVE" | "COMPLETED"
+  ) => {
+    setBusy(true);
+    try {
+      await updateNoteStatusAndType({
+        noteId: note.id,
+        noteType: nextType,
+        colorStatus: nextColor,
+        lifecycleStatus: nextLifecycle,
+      });
+      setModalKind(null);
+      await loadDetail(true);
+      showMsg("Berhasil", `Status nota diubah menjadi ${nextColor === "RED" ? "Nota Merah" : "Nota Putih"}.`);
+    } catch (err: any) {
+      showMsg("Gagal Mengubah Nota", err?.message || "Terjadi kesalahan.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
                 <View key={item.id} style={s.itemBox}>
                   <View style={s.rowBetween}>
                     <Text style={s.itemName}>{item.productNameSnapshot}</Text>
@@ -473,6 +533,12 @@ export default function NoteDetailScreen() {
             </View>
           )}
 
+          {canEditNote && !isUnsentNote && (
+            <Pressable onPress={() => openModal("editStatus")} style={s.actSecondary}>
+              <Text style={s.actSecondaryText}>Ubah Status / Jadikan Merah</Text>
+            </Pressable>
+          )}
+
           {canCancel ? (
             <Pressable onPress={() => openModal("cancel")} style={s.cancelNoteBtn}>
               <Text style={s.cancelNoteText}>Batalkan Nota</Text>
@@ -494,10 +560,32 @@ export default function NoteDetailScreen() {
                 ? "Tarik Sisa Titipan"
                 : modalKind === "return"
                   ? "Catat Retur Barang Cacat"
-                  : "Batalkan Nota"}
+                  : modalKind === "editStatus"
+                    ? "Ubah Status / Warna Nota"
+                    : "Batalkan Nota"}
           </Text>
 
-          {modalKind !== "cancel" && targetItem && (
+          {modalKind === "editStatus" && (
+            <View style={{ gap: 10 }}>
+              <Text style={s.meta}>Pilih jenis nota yang diinginkan:</Text>
+              <Pressable
+                disabled={busy}
+                onPress={() => void handleChangeStatus("CONSIGNMENT", "RED", "ACTIVE")}
+                style={[s.actDanger, { paddingVertical: 13 }]}
+              >
+                <Text style={s.actDangerText}>Nota Merah (Titip Jual)</Text>
+              </Pressable>
+              <Pressable
+                disabled={busy}
+                onPress={() => void handleChangeStatus(note.noteType, "WHITE", "COMPLETED")}
+                style={[s.actPrimary, { paddingVertical: 13 }]}
+              >
+                <Text style={s.actPrimaryText}>Nota Putih (Lunas / Sudah Dibayar)</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {modalKind !== "cancel" && modalKind !== "editStatus" && targetItem && (
             <>
               <Text style={s.meta}>
                 Produk: {targetItem.productNameSnapshot} (sisa {calculateRemainingConsignment(targetItem)} btl)

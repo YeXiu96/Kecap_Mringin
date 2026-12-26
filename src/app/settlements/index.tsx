@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
 import {
   BlueHeader,
@@ -24,15 +24,25 @@ import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { calculateExpectedSettlement, reconcileCashFormula } from "@/services/calculationService";
-import { fetchActiveSalesAccounts, fetchSalesInventory } from "@/services/inventoryService";
+import { calculateRemainingConsignment } from "@/services/domainRules";
+import {
+  fetchActiveSalesAccounts,
+  fetchSalesInventory,
+  fetchStockMovements,
+  getCachedSalesAccounts,
+  getCachedSalesInventory,
+  getCachedStockMovements,
+} from "@/services/inventoryService";
+import { fetchNotes, getCachedNotes, NoteWithItems } from "@/services/noteService";
 import {
   confirmSettlement,
   fetchSettlements,
   fetchUnsettledPayments,
+  getCachedSettlements,
   submitDailySettlement,
   subscribeSettlements,
 } from "@/services/settlementService";
-import { NotePayment, Profile, SalesInventory, Settlement } from "@/types/domain";
+import { NotePayment, Profile, SalesInventory, Settlement, StockMovement } from "@/types/domain";
 
 const C = WireframeTheme.colors;
 
@@ -47,10 +57,12 @@ export default function SettlementsScreen() {
   const { profile } = useAuth();
   const isOwner = profile?.role === "owner";
 
-  const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [settlements, setSettlements] = useState<Settlement[]>(() => getCachedSettlements());
   const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
-  const [inventory, setInventory] = useState<SalesInventory[]>([]);
-  const [salesAccounts, setSalesAccounts] = useState<Profile[]>([]);
+  const [inventory, setInventory] = useState<SalesInventory[]>(() => getCachedSalesInventory());
+  const [movements, setMovements] = useState<StockMovement[]>(() => getCachedStockMovements());
+  const [notes, setNotes] = useState<NoteWithItems[]>(() => getCachedNotes());
+  const [salesAccounts, setSalesAccounts] = useState<Profile[]>(() => getCachedSalesAccounts());
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>("ALL");
   const [refreshing, setRefreshing] = useState(false);
 
@@ -63,21 +75,25 @@ export default function SettlementsScreen() {
   const [verifyTarget, setVerifyTarget] = useState<Settlement | null>(null);
   const [discrepancyNote, setDiscrepancyNote] = useState("");
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     if (!profile) return;
     try {
-      const list = await fetchSettlements(isOwner ? undefined : profile.id);
+      const list = await fetchSettlements(isOwner ? undefined : profile.id, { force });
       setSettlements(list);
       if (isOwner) {
-        const accounts = await fetchActiveSalesAccounts();
+        const accounts = await fetchActiveSalesAccounts({ force });
         setSalesAccounts(accounts);
       } else {
-        const [payments, inv] = await Promise.all([
+        const [payments, inv, movs, nts] = await Promise.all([
           fetchUnsettledPayments(profile.id),
-          fetchSalesInventory(profile.id),
+          fetchSalesInventory(profile.id, { force }),
+          fetchStockMovements({ salesId: profile.id, limit: 150, force }),
+          fetchNotes({ limit: 100, force }),
         ]);
         setUnsettledPayments(payments);
         setInventory(inv);
+        setMovements(movs);
+        setNotes(nts);
         const expected = calculateExpectedSettlement(payments, inv);
         setCashInput(String(expected.expectedCash));
         setGoodInput(String(expected.expectedGoodStock));
@@ -98,7 +114,7 @@ export default function SettlementsScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadData();
+      await loadData(true);
     } finally {
       setRefreshing(false);
     }
@@ -115,6 +131,55 @@ export default function SettlementsScreen() {
     [inventory, unsettledPayments]
   );
 
+  const salesDailyRekap = useMemo(() => {
+    const todayKey = new Date().toISOString().slice(0, 10);
+    let takenBottles = 0;
+    let withdrawnBottles = 0;
+    let deliveredBottles = 0;
+
+    for (const m of movements) {
+      if (m.cancelledAt || !m.createdAt.startsWith(todayKey)) continue;
+      if (m.movementType === "WAREHOUSE_TO_SALES" || m.movementType === "SALES_PICKUP") {
+        takenBottles += m.qty;
+      } else if (m.movementType === "CONSIGNMENT_RETURN_GOOD") {
+        withdrawnBottles += m.qty;
+      } else if (m.movementType === "SOLD_UPFRONT" || m.movementType === "CONSIGNMENT_OUT") {
+        deliveredBottles += m.qty;
+      }
+    }
+
+    const paidBottles = unsettledPayments.reduce((sum, p) => sum + p.qtyPaid, 0);
+    const paidStoreBill = unsettledPayments.reduce((sum, p) => sum + p.amountReceived, 0);
+
+    let unpaidRedBottles = 0;
+    let unpaidRedValue = 0;
+    for (const entry of notes) {
+      if (
+        entry.note.noteType !== "CONSIGNMENT" ||
+        entry.note.lifecycleStatus !== "ACTIVE" ||
+        entry.note.colorStatus !== "RED" ||
+        !entry.note.createdAt.startsWith(todayKey)
+      ) {
+        continue;
+      }
+      for (const it of entry.items) {
+        const rem = calculateRemainingConsignment(it);
+        unpaidRedBottles += rem;
+        unpaidRedValue += rem * it.storePriceSnapshot;
+      }
+    }
+
+    return {
+      takenBottles,
+      withdrawnBottles,
+      deliveredBottles,
+      paidBottles,
+      paidStoreBill,
+      unpaidRedBottles,
+      unpaidRedValue,
+    };
+  }, [movements, notes, unsettledPayments]);
+
   const ownerTotals = useMemo(() => {
     const totalReported = settlements.reduce((sum, st) => sum + st.submittedCash, 0);
     const pendingCount = settlements.filter((st) => st.status === "PENDING").length;
@@ -129,12 +194,20 @@ export default function SettlementsScreen() {
 
   const handleSubmitSettlement = async () => {
     if (!profile) return;
+    if (
+      unsettledPayments.length === 0 &&
+      expectedSummary.expectedGoodStock === 0 &&
+      expectedSummary.expectedDamagedStock === 0
+    ) {
+      showMsg("Belum Ada Setoran", "Belum ada pembayaran atau stok untuk disetorkan.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await submitDailySettlement({
-        submittedCash: Number(cashInput) || 0,
-        submittedGoodStock: Number(goodInput) || 0,
-        submittedDamagedStock: Number(damagedInput) || 0,
+        submittedCash: expectedSummary.expectedCash,
+        submittedGoodStock: expectedSummary.expectedGoodStock,
+        submittedDamagedStock: expectedSummary.expectedDamagedStock,
         discrepancyNote: noteInput.trim() || undefined,
         salesId: profile.id,
       });
@@ -234,15 +307,14 @@ export default function SettlementsScreen() {
               </View>
             ) : (
               <View style={s.headerBlock}>
-                {/* Hero Biru Setoran Sales sesuai wireframes/Sales/setoran_sales */}
+                {/* Hero Biru Setoran Sales sesuai mockup */}
                 <View style={s.heroBlueCard}>
                   <View style={s.rowBetween}>
                     <View style={{ flex: 1 }}>
                       <Text style={s.heroLabel}>Total Uang Disetor ke Owner</Text>
                       <Text style={s.heroValue}>{formatRupiah(expectedSummary.expectedCash)}</Text>
                       <Text style={s.heroSub}>
-                        Bagian sales ({unsettledPayments.length} transaksi):{" "}
-                        {formatRupiah(expectedSummary.expectedSalesMargin)}
+                        {salesDailyRekap.paidBottles} botol • Bagian sales {formatRupiah(expectedSummary.expectedSalesMargin)}
                       </Text>
                     </View>
                     <View style={s.heroBottleTile}>
@@ -252,21 +324,69 @@ export default function SettlementsScreen() {
                 </View>
 
                 <View style={s.formCard}>
-                  <Text style={s.sectionTitle}>Rekap &amp; Kirim Setoran Hari Ini</Text>
+                  <Text style={s.sectionTitle}>Rekap Botol Hari Ini</Text>
 
                   <View style={s.rekapRow}>
                     <View style={[s.circleIcon, { backgroundColor: C.primaryContainer }]}>
-                      <AppIcon name="inventory" size={18} color={C.primary} />
+                      <AppIcon name="truck" size={18} color={C.primary} />
                     </View>
-                    <Text style={s.rekapLabel}>Sisa Layak Dibawa</Text>
-                    <Text style={[s.rekapVal, { color: C.primary }]}>
-                      {expectedSummary.expectedGoodStock} botol
+                    <Text style={s.rekapLabel}>Botol Diambil</Text>
+                    <Text style={s.rekapVal}>{salesDailyRekap.takenBottles} botol</Text>
+                  </View>
+
+                  <View style={s.rekapRow}>
+                    <View style={[s.circleIcon, { backgroundColor: C.warningBg }]}>
+                      <AppIcon name="transfer" size={18} color={C.onWarning} />
+                    </View>
+                    <Text style={s.rekapLabel}>Botol Ditarik (Titip)</Text>
+                    <Text style={s.rekapVal}>{salesDailyRekap.withdrawnBottles} botol</Text>
+                  </View>
+
+                  <View style={s.rekapRow}>
+                    <View style={[s.circleIcon, { backgroundColor: C.successBg }]}>
+                      <AppIcon name="store" size={18} color={C.success} />
+                    </View>
+                    <Text style={s.rekapLabel}>Botol Diserahkan ke Toko</Text>
+                    <Text style={[s.rekapVal, { color: C.success }]}>
+                      {salesDailyRekap.deliveredBottles} botol
                     </Text>
+                  </View>
+
+                  {/* Breakdown Nota Putih & Nota Merah */}
+                  <View style={s.breakdownBox}>
+                    <View style={s.rowBetween}>
+                      <View style={s.rowLeft}>
+                        <View style={s.whitePill}>
+                          <Text style={s.whitePillText}>Nota Putih</Text>
+                        </View>
+                        <Text style={s.meta}>{salesDailyRekap.paidBottles} botol</Text>
+                      </View>
+                      <Text style={[s.rekapVal, { color: C.success }]}>
+                        {formatRupiah(salesDailyRekap.paidStoreBill)}
+                      </Text>
+                    </View>
+                    <Text style={s.meta}>
+                      Setor Owner {formatRupiah(expectedSummary.expectedCash)} • Sales{" "}
+                      {formatRupiah(expectedSummary.expectedSalesMargin)}
+                    </Text>
+
+                    <View style={[s.rowBetween, { marginTop: 6 }]}>
+                      <View style={s.rowLeft}>
+                        <View style={s.redPill}>
+                          <Text style={s.redPillText}>Nota Merah</Text>
+                        </View>
+                        <Text style={s.meta}>{salesDailyRekap.unpaidRedBottles} botol</Text>
+                      </View>
+                      <Text style={[s.rekapVal, { color: C.error }]}>
+                        {formatRupiah(salesDailyRekap.unpaidRedValue)}
+                      </Text>
+                    </View>
+                    <Text style={s.meta}>Nilai titipan (belum dibayar toko)</Text>
                   </View>
 
                   <View style={s.rekapRow}>
                     <View style={[s.circleIcon, { backgroundColor: C.errorBg }]}>
-                      <AppIcon name="warning" size={18} color={C.error} />
+                      <AppIcon name="photo" size={18} color={C.error} />
                     </View>
                     <Text style={s.rekapLabel}>Botol Rusak</Text>
                     <Text style={[s.rekapVal, { color: C.error }]}>
@@ -274,29 +394,15 @@ export default function SettlementsScreen() {
                     </Text>
                   </View>
 
-                  <View style={s.divider} />
-
-                  <Text style={s.label}>Uang Disetor (Rp)</Text>
-                  <TextInput style={s.input} value={cashInput} onChangeText={setCashInput} keyboardType="numeric" />
-
-                  <View style={s.twoCol}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.label}>Sisa Layak (btl)</Text>
-                      <TextInput style={s.input} value={goodInput} onChangeText={setGoodInput} keyboardType="numeric" />
+                  <View style={s.rekapRow}>
+                    <View style={[s.circleIcon, { backgroundColor: C.primaryContainer }]}>
+                      <AppIcon name="inventory" size={18} color={C.primary} />
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.label}>Botol Rusak (btl)</Text>
-                      <TextInput style={s.input} value={damagedInput} onChangeText={setDamagedInput} keyboardType="numeric" />
-                    </View>
+                    <Text style={s.rekapLabel}>Sisa Dibawa Sales</Text>
+                    <Text style={[s.rekapVal, { color: C.primary }]}>
+                      {expectedSummary.expectedGoodStock} botol
+                    </Text>
                   </View>
-
-                  <Text style={s.label}>Catatan (Opsional)</Text>
-                  <TextInput
-                    style={s.input}
-                    value={noteInput}
-                    onChangeText={setNoteInput}
-                    placeholder="Keterangan tambahan jika ada selisih"
-                  />
 
                   <Pressable
                     onPress={() => void handleSubmitSettlement()}
@@ -325,9 +431,8 @@ export default function SettlementsScreen() {
             return (
               <Pressable
                 onPress={() => {
-                  if (isOwner && item.status === "PENDING") {
-                    setVerifyTarget(item);
-                    setDiscrepancyNote(item.discrepancyNote ?? "");
+                  if (isOwner) {
+                    router.push(`/settlements/${item.id}` as any);
                   }
                 }}
                 style={s.card}
@@ -369,8 +474,12 @@ export default function SettlementsScreen() {
                         Catatan: {item.discrepancyNote}
                       </Text>
                     ) : null}
-                    {isOwner && item.status === "PENDING" && (
-                      <Text style={s.verifyHint}>Ketuk untuk verifikasi setoran</Text>
+                    {isOwner && (
+                      <Text style={s.verifyHint}>
+                        {item.status === "PENDING"
+                          ? "Ketuk untuk verifikasi setoran"
+                          : "Ketuk untuk ubah / koreksi verifikasi"}
+                      </Text>
                     )}
                   </View>
                 </View>
@@ -749,5 +858,40 @@ const s = StyleSheet.create({
   closeBtnText: {
     color: C.muted,
     fontFamily: FontFamily.headingSemiBold,
+  },
+  breakdownBox: {
+    backgroundColor: C.surface,
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
+  },
+  rowLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  whitePill: {
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.outline,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 9999,
+  },
+  whitePillText: {
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  redPill: {
+    backgroundColor: C.error,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 9999,
+  },
+  redPillText: {
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
+    color: C.onPrimary,
   },
 });

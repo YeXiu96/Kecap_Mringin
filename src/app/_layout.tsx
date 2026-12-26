@@ -1,4 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode, useEffect } from "react";
+import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { DarkTheme, DefaultTheme, ThemeProvider, Stack, useRouter, useSegments } from "expo-router";
 import { useFonts } from "expo-font";
 import {
@@ -135,12 +137,16 @@ function RootLayoutNav() {
         <Stack.Screen name="owner/products" options={{ headerShown: false }} />
         <Stack.Screen name="owner/accounts" options={{ headerShown: false }} />
         <Stack.Screen name="owner/handover" options={{ headerShown: false }} />
+        <Stack.Screen name="owner/handover-stock" options={{ headerShown: false }} />
+        <Stack.Screen name="owner/history" options={{ headerShown: false }} />
         <Stack.Screen name="sales/pickup" options={{ headerShown: false }} />
         <Stack.Screen name="sales/stores" options={{ headerShown: false }} />
         <Stack.Screen name="notes/create" options={{ headerShown: false }} />
         <Stack.Screen name="notes/index" options={{ headerShown: false }} />
         <Stack.Screen name="notes/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="settlements/index" options={{ headerShown: false }} />
+        <Stack.Screen name="settlements/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="settlements/discrepancy" options={{ headerShown: false }} />
       </Stack>
     </ThemeProvider>
   );
@@ -148,11 +154,15 @@ function RootLayoutNav() {
 
 export default function RootLayout() {
   return (
-    <AppErrorBoundary>
-      <AuthProvider>
-        <RootLayoutNav />
-      </AuthProvider>
-    </AppErrorBoundary>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <BottomSheetModalProvider>
+        <AppErrorBoundary>
+          <AuthProvider>
+            <RootLayoutNav />
+          </AuthProvider>
+        </AppErrorBoundary>
+      </BottomSheetModalProvider>
+    </GestureHandlerRootView>
   );
 }
 

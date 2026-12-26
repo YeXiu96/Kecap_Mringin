@@ -10,11 +10,20 @@ import {
   View,
 } from "react-native";
 import { router, useFocusEffect } from "expo-router";
+import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { AppIcon } from "@/components/app-icon";
+import { SwipeActionRow } from "@/components/swipe-action-row";
 import { BlueHeader, FormSheetModal, SalesBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
-import { createStore, fetchStores, subscribeStores } from "@/services/inventoryService";
+import {
+  createStore,
+  deleteStore,
+  fetchStores,
+  getCachedStores,
+  subscribeStores,
+  updateStore,
+} from "@/services/inventoryService";
 import { Store } from "@/types/domain";
 
 const C = WireframeTheme.colors;
@@ -26,20 +35,21 @@ function showMsg(title: string, msg: string) {
 
 export default function SalesStoresScreen() {
   const { profile } = useAuth();
-  const [stores, setStores] = useState<Store[]>([]);
+  const [stores, setStores] = useState<Store[]>(() => getCachedStores());
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [refreshing, setRefreshing] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingStore, setEditingStore] = useState<Store | null>(null);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const loadStores = useCallback(async () => {
+  const loadStores = useCallback(async (force = false) => {
     try {
-      const list = await fetchStores();
+      const list = await fetchStores({ force });
       setStores(list);
     } catch (err: any) {
       console.warn("Gagal memuat toko:", err?.message);
@@ -56,7 +66,7 @@ export default function SalesStoresScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadStores();
+      await loadStores(true);
     } finally {
       setRefreshing(false);
     }
@@ -73,7 +83,23 @@ export default function SalesStoresScreen() {
     );
   }, [deferredSearch, stores]);
 
-  const handleAddStore = async () => {
+  const openAddModal = () => {
+    setEditingStore(null);
+    setName("");
+    setAddress("");
+    setPhone("");
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (store: Store) => {
+    setEditingStore(store);
+    setName(store.name);
+    setAddress(store.address);
+    setPhone(store.phone);
+    setIsModalOpen(true);
+  };
+
+  const handleSaveStore = async () => {
     if (!profile) return;
     if (!name.trim()) {
       showMsg("Validasi", "Nama toko wajib diisi.");
@@ -81,20 +107,48 @@ export default function SalesStoresScreen() {
     }
     setSaving(true);
     try {
-      await createStore({
-        name: name.trim(),
-        address: address.trim(),
-        phone: phone.trim(),
-        createdBy: profile.id,
-      });
+      if (editingStore) {
+        await updateStore({
+          id: editingStore.id,
+          name: name.trim(),
+          address: address.trim(),
+          phone: phone.trim(),
+        });
+      } else {
+        await createStore({
+          name: name.trim(),
+          address: address.trim(),
+          phone: phone.trim(),
+          createdBy: profile.id,
+        });
+      }
       setName("");
       setAddress("");
       setPhone("");
+      setEditingStore(null);
       setIsModalOpen(false);
     } catch (err: any) {
-      showMsg("Gagal Menambah Toko", err?.message || "Terjadi kesalahan.");
+      showMsg("Gagal Menyimpan Toko", err?.message || "Terjadi kesalahan.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteStore = (store: Store) => {
+    const runDelete = async () => {
+      try {
+        await deleteStore(store.id);
+      } catch (err: any) {
+        showMsg("Gagal Menghapus Toko", err?.message || "Terjadi kesalahan.");
+      }
+    };
+    if (process.env.EXPO_OS === "web" && typeof window !== "undefined") {
+      if (window.confirm(`Hapus toko "${store.name}"?`)) void runDelete();
+    } else {
+      Alert.alert("Hapus Toko", `Hapus toko "${store.name}"?`, [
+        { text: "Batal", style: "cancel" },
+        { text: "Hapus", style: "destructive", onPress: () => void runDelete() },
+      ]);
     }
   };
 
@@ -103,7 +157,7 @@ export default function SalesStoresScreen() {
       <BlueHeader
         title="Daftar Toko"
         subtitle={`${stores.length} toko terdaftar`}
-        actions={[{ icon: "plus", label: "Tambah Toko", onPress: () => setIsModalOpen(true) }]}
+        actions={[{ icon: "plus", label: "Tambah Toko", onPress: openAddModal }]}
       />
       <SheetBody>
         <View style={s.searchWrap}>
@@ -124,31 +178,37 @@ export default function SalesStoresScreen() {
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.primary]} />}
           renderItem={({ item, index }) => (
-            <Pressable
-              onPress={() => router.push({ pathname: "/notes/create", params: { storeId: item.id } })}
-              style={s.card}
+            <SwipeActionRow
+              index={index}
+              onEdit={() => openEditModal(item)}
+              onDelete={() => handleDeleteStore(item)}
             >
-              <View
-                style={[
-                  s.iconCircle,
-                  { backgroundColor: index % 2 === 0 ? C.primaryContainer : C.warningBg },
-                ]}
+              <Pressable
+                onPress={() => router.push({ pathname: "/notes/create", params: { storeId: item.id } })}
+                style={s.card}
               >
-                <AppIcon
-                  name="store"
-                  size={20}
-                  color={index % 2 === 0 ? C.primary : C.onWarning}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.name}>{item.name}</Text>
-                {item.phone ? <Text style={s.meta}>{item.phone}</Text> : null}
-                <Text style={s.meta} numberOfLines={1}>
-                  {item.address || "Alamat belum diisi"}
-                </Text>
-              </View>
-              <AppIcon name="chevron-right" size={20} color={C.muted} />
-            </Pressable>
+                <View
+                  style={[
+                    s.iconCircle,
+                    { backgroundColor: index % 2 === 0 ? C.primaryContainer : C.warningBg },
+                  ]}
+                >
+                  <AppIcon
+                    name="store"
+                    size={20}
+                    color={index % 2 === 0 ? C.primary : C.onWarning}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.name}>{item.name}</Text>
+                  {item.phone ? <Text style={s.meta}>{item.phone}</Text> : null}
+                  <Text style={s.meta} numberOfLines={1}>
+                    {item.address || "Alamat belum diisi"}
+                  </Text>
+                </View>
+                <AppIcon name="chevron-right" size={20} color={C.muted} />
+              </Pressable>
+            </SwipeActionRow>
           )}
           ListEmptyComponent={
             <View style={s.emptyBox}>
@@ -156,7 +216,7 @@ export default function SalesStoresScreen() {
             </View>
           }
           ListFooterComponent={
-            <Pressable onPress={() => setIsModalOpen(true)} style={s.addStoreBtn}>
+            <Pressable onPress={openAddModal} style={s.addStoreBtn}>
               <AppIcon name="plus" size={18} color={C.onPrimary} />
               <Text style={s.addStoreBtnText}>Tambah Toko</Text>
             </Pressable>
@@ -166,19 +226,19 @@ export default function SalesStoresScreen() {
 
       <FormSheetModal visible={isModalOpen} onClose={() => setIsModalOpen(false)}>
         <View style={s.modalCard}>
-          <Text style={s.modalTitle}>Tambah Toko Baru</Text>
+          <Text style={s.modalTitle}>{editingStore ? "Edit Data Toko" : "Tambah Toko Baru"}</Text>
           <Text style={s.label}>Nama Toko</Text>
-          <TextInput style={s.input} value={name} onChangeText={setName} placeholder="Contoh: Toko Bu Sari" />
+          <BottomSheetTextInput style={s.input} value={name} onChangeText={setName} placeholder="Contoh: Toko Bu Sari" />
           <Text style={s.label}>Alamat</Text>
-          <TextInput style={s.input} value={address} onChangeText={setAddress} placeholder="Jl. Merdeka No. 12" />
+          <BottomSheetTextInput style={s.input} value={address} onChangeText={setAddress} placeholder="Jl. Merdeka No. 12" />
           <Text style={s.label}>No. HP / WhatsApp</Text>
-          <TextInput style={s.input} value={phone} onChangeText={setPhone} placeholder="0812-xxxx-xxxx" keyboardType="phone-pad" />
+          <BottomSheetTextInput style={s.input} value={phone} onChangeText={setPhone} placeholder="0812-xxxx-xxxx" keyboardType="phone-pad" />
 
           <View style={s.modalActions}>
             <Pressable onPress={() => setIsModalOpen(false)} style={s.btnSecondary}>
               <Text style={s.btnSecondaryText}>Batal</Text>
             </Pressable>
-            <Pressable onPress={() => void handleAddStore()} disabled={saving} style={s.btnPrimary}>
+            <Pressable onPress={() => void handleSaveStore()} disabled={saving} style={s.btnPrimary}>
               <Text style={s.btnPrimaryText}>{saving ? "Menyimpan..." : "Simpan Toko"}</Text>
             </Pressable>
           </View>

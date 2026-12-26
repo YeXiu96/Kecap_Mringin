@@ -24,7 +24,27 @@ const noteListeners = new Set<(notes: readonly NoteWithItems[]) => void>();
 /** Data server terakhir. Yang ditampilkan ke layar (notesCache) adalah data ini ditambah isi antrean. */
 let notesBase: Snapshot<readonly NoteWithItems[]> | null = null;
 let notesCache: readonly NoteWithItems[] = [];
+let ownerSummaryCache: OwnerDashboardSummary | null = null;
+const CACHE_TTL_MS = 30_000;
+let notesFetchedAt = 0;
+let summaryFetchedAt = 0;
 const detailBase = new Map<string, Snapshot<NoteDetail>>();
+const detailFetchedAt = new Map<string, number>();
+
+export function invalidateNoteCache(noteId?: string): void {
+  notesFetchedAt = 0;
+  if (noteId) detailFetchedAt.delete(noteId);
+}
+
+export function getCachedNoteDetail(noteId: string): NoteDetail | null {
+  const existing = detailBase.get(noteId)?.data;
+  if (existing) return existing;
+  const fromList = notesCache.find((entry) => entry.note.id === noteId);
+  if (fromList) {
+    return { ...fromList, payments: [], returns: [] };
+  }
+  return null;
+}
 const NOTHING_LOADED = { data: [], seq: 0 };
 
 const cacheOwner = () => getActiveUserId() ?? "shared";
@@ -81,15 +101,32 @@ export interface OwnerDashboardSummary {
   }[];
 }
 
-export async function fetchOwnerDashboardSummary(): Promise<OwnerDashboardSummary | null> {
+export function getCachedOwnerDashboardSummary(): OwnerDashboardSummary | null {
+  return ownerSummaryCache;
+}
+
+export async function fetchOwnerDashboardSummary(options?: {
+  force?: boolean;
+}): Promise<OwnerDashboardSummary | null> {
+  if (!ownerSummaryCache) {
+    const warm = await readCache<OwnerDashboardSummary>("owner", "dashboard_summary").catch(() => null);
+    if (warm) ownerSummaryCache = warm;
+  }
+  if (ownerSummaryCache && !options?.force && Date.now() - summaryFetchedAt < CACHE_TTL_MS) {
+    return ownerSummaryCache;
+  }
   try {
-    const { data, error } = await supabase.rpc("get_owner_dashboard_summary");
-    if (error || !data) return null;
-    const summary = data as OwnerDashboardSummary;
+    const summary = await readRemote(async () => {
+      const { data, error } = await supabase.rpc("get_owner_dashboard_summary");
+      if (error || !data) throw new Error(error?.message || "Ringkasan owner tidak tersedia");
+      return data as OwnerDashboardSummary;
+    });
+    ownerSummaryCache = summary;
+    summaryFetchedAt = Date.now();
     void writeCache("owner", "dashboard_summary", summary).catch(() => {});
     return summary;
   } catch {
-    return readCache<OwnerDashboardSummary>("owner", "dashboard_summary").catch(() => null);
+    return ownerSummaryCache ?? readCache<OwnerDashboardSummary>("owner", "dashboard_summary").catch(() => null);
   }
 }
 
@@ -97,6 +134,7 @@ interface FetchNotesOptions {
   activeConsignmentOnly?: boolean;
   beforeCreatedAt?: string;
   limit?: number;
+  force?: boolean;
 }
 
 async function queryNotes(options?: FetchNotesOptions): Promise<NoteWithItems[]> {
@@ -175,9 +213,20 @@ export async function fetchNotes(options?: FetchNotesOptions): Promise<NoteWithI
   const owner = cacheOwner();
   const activeOnly = options?.activeConsignmentOnly ?? false;
   const cacheKey = activeOnly ? "notes_active_consignment" : "notes_recent";
+  if (!activeOnly && !notesBase) {
+    const warm = await readCache<Snapshot<NoteWithItems[]>>(owner, cacheKey).catch(() => null);
+    if (warm) {
+      notesBase = warm;
+      await publishNotes();
+    }
+  }
+  if (!activeOnly && notesBase && !options?.force && Date.now() - notesFetchedAt < CACHE_TTL_MS) {
+    return publishNotes();
+  }
   let base: Snapshot<readonly NoteWithItems[]>;
   try {
     base = await loadSnapshot(() => readRemote(() => queryNotes(options)));
+    if (!activeOnly) notesFetchedAt = Date.now();
     void writeCache(owner, cacheKey, base).catch(() => {});
   } catch (err) {
     const cached = await readCache<Snapshot<NoteWithItems[]>>(owner, cacheKey).catch(() => null);
@@ -248,10 +297,20 @@ export async function createDistributionNote(input: {
 }
 
 /** Detail nota: data server jika ada sinyal, selain itu salinan di HP, ditambah isi antrean. */
-export async function fetchNoteDetail(noteId: string): Promise<NoteDetail> {
+export async function fetchNoteDetail(
+  noteId: string,
+  options?: { force?: boolean }
+): Promise<NoteDetail> {
+  const existing = detailBase.get(noteId);
+  const lastAt = detailFetchedAt.get(noteId) ?? 0;
+  if (existing && !options?.force && Date.now() - lastAt < CACHE_TTL_MS) {
+    return applyToNoteDetail(existing.data, notIncluded(await readActiveQueue(), existing));
+  }
+
   let base: Snapshot<NoteDetail> | null = null;
   try {
     base = await loadSnapshot(() => readRemote(() => queryNoteDetail(noteId)));
+    detailFetchedAt.set(noteId, Date.now());
     void writeCache(cacheOwner(), detailCacheKey(noteId), base).catch(() => {});
   } catch (err) {
     base = await savedDetail(noteId);
@@ -437,5 +496,31 @@ export async function recordReturn(input: {
       ? { id: returnId, localUri: input.localPhotoUri, folder: "returns", remotePath: photoPath }
       : undefined,
   });
+  invalidateNoteCache(input.noteId);
   return { id: returnId, queued };
+}
+
+export async function updateNoteStatusAndType(input: {
+  noteId: string;
+  noteType: NoteType;
+  colorStatus: "RED" | "WHITE";
+  lifecycleStatus: "ACTIVE" | "COMPLETED";
+}): Promise<void> {
+  const { error } = await supabase
+    .from("notes")
+    .update({
+      note_type: input.noteType,
+      color_status: input.colorStatus,
+      lifecycle_status: input.lifecycleStatus,
+      cancel_reason: null,
+      cancelled_by: null,
+      cancelled_at: null,
+    })
+    .eq("id", input.noteId);
+  if (error) throw new Error(error.message);
+  invalidateNoteCache(input.noteId);
+  await Promise.all([
+    fetchNotes({ force: true }),
+    fetchNoteDetail(input.noteId, { force: true }),
+  ]);
 }

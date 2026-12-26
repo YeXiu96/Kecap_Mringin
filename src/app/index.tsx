@@ -18,17 +18,28 @@ import {
   fetchProducts,
   fetchSalesInventory,
   fetchStores,
+  getCachedProducts,
+  getCachedSalesAccounts,
+  getCachedSalesInventory,
+  getCachedStores,
   subscribeProducts,
   subscribeSalesInventory,
 } from "@/services/inventoryService";
 import {
   fetchNotes,
   fetchOwnerDashboardSummary,
+  getCachedNotes,
+  getCachedOwnerDashboardSummary,
   NoteWithItems,
   OwnerDashboardSummary,
   subscribeNotes,
 } from "@/services/noteService";
-import { fetchSettlements, fetchUnsettledPayments, subscribeSettlements } from "@/services/settlementService";
+import {
+  fetchSettlements,
+  fetchUnsettledPayments,
+  getCachedSettlements,
+  subscribeSettlements,
+} from "@/services/settlementService";
 import { getSyncStatus, subscribeSyncStatus, syncAll, SyncStatusSnapshot } from "@/services/syncService";
 import { NotePayment, Product, Profile, SalesInventory, Settlement, Store } from "@/types/domain";
 
@@ -82,14 +93,16 @@ export default function DashboardScreen() {
   const userId = user?.id;
   const isOwner = profile?.role === "owner";
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [inventory, setInventory] = useState<SalesInventory[]>([]);
-  const [notes, setNotes] = useState<NoteWithItems[]>([]);
-  const [settlements, setSettlements] = useState<Settlement[]>([]);
-  const [salesAccounts, setSalesAccounts] = useState<Profile[]>([]);
-  const [stores, setStores] = useState<Store[]>([]);
+  const [products, setProducts] = useState<Product[]>(() => getCachedProducts());
+  const [inventory, setInventory] = useState<SalesInventory[]>(() => getCachedSalesInventory());
+  const [notes, setNotes] = useState<NoteWithItems[]>(() => getCachedNotes());
+  const [settlements, setSettlements] = useState<Settlement[]>(() => getCachedSettlements());
+  const [salesAccounts, setSalesAccounts] = useState<Profile[]>(() => getCachedSalesAccounts());
+  const [stores, setStores] = useState<Store[]>(() => getCachedStores());
   const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
-  const [serverSummary, setServerSummary] = useState<OwnerDashboardSummary | null>(null);
+  const [serverSummary, setServerSummary] = useState<OwnerDashboardSummary | null>(() =>
+    getCachedOwnerDashboardSummary()
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>({
     pendingOutbox: 0,
@@ -98,16 +111,16 @@ export default function DashboardScreen() {
   });
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (force = false) => {
     if (!profile) return;
     setLoadError(null);
     try {
       const [prods, inv, nts, setts, stList, sync] = await Promise.all([
-        fetchProducts(),
-        fetchSalesInventory(isOwner ? undefined : profile.id),
-        fetchNotes(),
-        fetchSettlements(isOwner ? undefined : profile.id),
-        fetchStores(),
+        fetchProducts({ force }),
+        fetchSalesInventory(isOwner ? undefined : profile.id, { force }),
+        fetchNotes({ force }),
+        fetchSettlements(isOwner ? undefined : profile.id, { force }),
+        fetchStores({ force }),
         userId ? getSyncStatus(userId) : Promise.resolve({ pendingOutbox: 0, failedOutbox: 0, pendingMedia: 0 }),
       ]);
       setProducts(prods);
@@ -118,8 +131,8 @@ export default function DashboardScreen() {
       setSyncStatus(sync);
       if (isOwner) {
         const [accounts, summary, unsettled] = await Promise.all([
-          fetchActiveSalesAccounts(),
-          fetchOwnerDashboardSummary(),
+          fetchActiveSalesAccounts({ force }),
+          fetchOwnerDashboardSummary({ force }),
           fetchUnsettledPayments().catch(() => [] as NotePayment[]),
         ]);
         setSalesAccounts(accounts);
@@ -154,7 +167,7 @@ export default function DashboardScreen() {
     setRefreshing(true);
     try {
       if (userId) await syncAll(userId, { retryFailed: true });
-      await loadAll();
+      await loadAll(true);
     } finally {
       setRefreshing(false);
     }
@@ -309,7 +322,7 @@ export default function DashboardScreen() {
           title="Ringkasan Owner"
           subtitle={`Kecap Mringin • ${profile?.fullName ?? "Owner"}`}
           actions={[
-            { icon: "history", label: "Riwayat Aktivitas", onPress: () => router.push("/owner/products?tab=riwayat") },
+            { icon: "history", label: "Riwayat Aktivitas", onPress: () => router.push("/owner/history") },
             { icon: "settings", label: "Pengaturan", onPress: () => router.push("/settings") },
           ]}
         />

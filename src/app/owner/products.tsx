@@ -4,28 +4,24 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
+import { router, useFocusEffect } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
 import { BlueHeader, FormSheetModal, OwnerBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
-import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
-import { useAuth } from "@/context/AuthContext";
-import { canCancelStockMovement } from "@/services/domainRules";
+import { FontFamily, formatRupiah, WireframeTheme } from "@/constants/theme";
 import {
-  cancelStockMovementSameDay,
-  fetchActiveSalesAccounts,
+  addWarehouseStock,
   fetchProducts,
-  fetchStockMovements,
+  getCachedProducts,
   subscribeProducts,
-  subscribeStockMovements,
   upsertProduct,
 } from "@/services/inventoryService";
-import { Product, Profile, StockMovement } from "@/types/domain";
+import { Product } from "@/types/domain";
 
 const C = WireframeTheme.colors;
 
@@ -34,23 +30,16 @@ function showMsg(title: string, msg: string) {
   else Alert.alert(title, msg);
 }
 
-export default function OwnerProductsAndHistoryScreen() {
-  const { profile } = useAuth();
-  const params = useLocalSearchParams<{ tab?: string }>();
-  const [activeTab, setActiveTab] = useState<"produk" | "riwayat">(
-    params.tab === "riwayat" ? "riwayat" : "produk"
-  );
-
-  const [products, setProducts] = useState<Product[]>([]);
-  const [movements, setMovements] = useState<StockMovement[]>([]);
-  const [salesAccounts, setSalesAccounts] = useState<Profile[]>([]);
+export default function OwnerProductsScreen() {
+  const [products, setProducts] = useState<Product[]>(() => getCachedProducts());
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
-  const [selectedSalesId, setSelectedSalesId] = useState<string>("ALL");
-  const [dateFilter, setDateFilter] = useState<string>("");
   const [refreshing, setRefreshing] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
+  const [addStockQty, setAddStockQty] = useState("50");
+  const [addingStock, setAddingStock] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [name, setName] = useState("");
   const [variant, setVariant] = useState("Manis");
@@ -62,44 +51,31 @@ export default function OwnerProductsAndHistoryScreen() {
   const [retailPrice, setRetailPrice] = useState("11000");
   const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
-      const [prods, movs, accounts] = await Promise.all([
-        fetchProducts(),
-        fetchStockMovements({ limit: 200 }),
-        fetchActiveSalesAccounts(),
-      ]);
+      const prods = await fetchProducts({ force });
       setProducts(prods);
-      setMovements(movs);
-      setSalesAccounts(accounts);
     } catch (err: any) {
-      console.warn("Gagal memuat stok/riwayat:", err?.message);
+      console.warn("Gagal memuat produk:", err?.message);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       void loadData();
-      const unsubP = subscribeProducts((p) => setProducts([...p]));
-      const unsubM = subscribeStockMovements((m) => setMovements([...m]));
-      return () => {
-        unsubP();
-        unsubM();
-      };
+      return subscribeProducts((p) => setProducts([...p]));
     }, [loadData])
   );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await loadData();
+      await loadData(true);
     } finally {
       setRefreshing(false);
     }
   }, [loadData]);
 
-  const productMap = useMemo(() => new Map(products.map((p) => [p.id, p.name])), [products]);
-  const salesMap = useMemo(() => new Map(salesAccounts.map((a) => [a.id, a.fullName])), [salesAccounts]);
   const totalWarehouseStock = useMemo(
     () => products.reduce((sum, p) => sum + p.warehouseStock, 0),
     [products]
@@ -115,19 +91,6 @@ export default function OwnerProductsAndHistoryScreen() {
         String(p.sizeMl).includes(q)
     );
   }, [deferredSearch, products]);
-
-  const filteredMovements = useMemo(() => {
-    return movements.filter((m) => {
-      const isPickupOrReturn =
-        m.movementType === "SALES_PICKUP" ||
-        m.movementType === "SALES_RETURN_WAREHOUSE" ||
-        m.movementType === "WAREHOUSE_TO_SALES";
-      if (!isPickupOrReturn) return false;
-      if (selectedSalesId !== "ALL" && m.salesId !== selectedSalesId) return false;
-      if (dateFilter.trim() && !m.createdAt.startsWith(dateFilter.trim())) return false;
-      return true;
-    });
-  }, [dateFilter, movements, selectedSalesId]);
 
   const openNewProduct = () => {
     setEditingId(undefined);
@@ -153,6 +116,30 @@ export default function OwnerProductsAndHistoryScreen() {
     setStorePrice(String(p.storePrice));
     setRetailPrice(String(p.retailPrice));
     setIsModalOpen(true);
+  };
+
+  const openAddStockModal = (p: Product) => {
+    setStockModalProduct(p);
+    setAddStockQty("50");
+  };
+
+  const handleAddStock = async () => {
+    if (!stockModalProduct) return;
+    const qty = Math.max(0, Number(addStockQty) || 0);
+    if (qty <= 0) {
+      showMsg("Validasi", "Jumlah tambahan stok harus lebih dari 0.");
+      return;
+    }
+    setAddingStock(true);
+    try {
+      await addWarehouseStock(stockModalProduct.id, qty);
+      setStockModalProduct(null);
+      showMsg("Berhasil", `Stok ${stockModalProduct.name} ditambah +${qty} botol.`);
+    } catch (err: any) {
+      showMsg("Gagal Tambah Stok", err?.message || "Terjadi kesalahan.");
+    } finally {
+      setAddingStock(false);
+    }
   };
 
   const handleSaveProduct = async () => {
@@ -181,63 +168,37 @@ export default function OwnerProductsAndHistoryScreen() {
     }
   };
 
-  const handleCancelMovement = async (mov: StockMovement) => {
-    try {
-      await cancelStockMovementSameDay(mov.id, "Dibatalkan Owner (salah input)");
-      showMsg("Berhasil", "Catatan stok berhasil dibatalkan dan saldo dikembalikan.");
-    } catch (err: any) {
-      showMsg("Gagal Membatalkan", err?.message || "Tidak dapat membatalkan catatan.");
-    }
-  };
-
   return (
     <ScreenFrame>
       <BlueHeader
-        title={activeTab === "produk" ? "Produk dan Harga" : "Riwayat Aktivitas"}
-        subtitle={
-          activeTab === "produk"
-            ? `Total stok gudang: ${totalWarehouseStock} botol`
-            : "Catatan ambil & kembali barang sales"
-        }
+        title="Produk dan Harga"
+        subtitle={`Total stok gudang: ${totalWarehouseStock.toLocaleString("id-ID")} botol`}
         actions={[
           {
-            icon: activeTab === "produk" ? "plus" : "inventory",
-            label: activeTab === "produk" ? "Tambah Produk" : "Lihat Produk",
-            onPress: () => (activeTab === "produk" ? openNewProduct() : setActiveTab("produk")),
+            icon: "inventory",
+            label: "Riwayat Aktivitas",
+            onPress: () => router.push("/owner/history"),
           },
         ]}
       />
       <SheetBody>
-        <View style={s.tabBar}>
-          <Pressable
-            onPress={() => setActiveTab("produk")}
-            style={[s.tabBtn, activeTab === "produk" && s.tabBtnActive]}
-          >
-            <Text style={[s.tabText, activeTab === "produk" && s.tabTextActive]}>
-              Produk ({products.length})
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setActiveTab("riwayat")}
-            style={[s.tabBtn, activeTab === "riwayat" && s.tabBtnActive]}
-          >
-            <Text style={[s.tabText, activeTab === "riwayat" && s.tabTextActive]}>
-              Riwayat ({filteredMovements.length})
-            </Text>
-          </Pressable>
-        </View>
-
-        {activeTab === "produk" ? (
-          <View style={{ flex: 1 }}>
-            <View style={s.searchWrap}>
-              <TextInput
-                style={s.searchInput}
-                placeholder="Cari nama produk atau ukuran..."
-                placeholderTextColor={C.muted}
-                value={search}
-                onChangeText={setSearch}
-              />
-            </View>
+        <View style={{ flex: 1 }}>
+          <View style={s.searchWrap}>
+            <TextInput
+              style={s.searchInput}
+              placeholder="Cari nama produk atau ukuran..."
+              placeholderTextColor={C.muted}
+              value={search}
+              onChangeText={setSearch}
+            />
+            <Pressable
+              onPress={() => router.push("/owner/handover-stock" as any)}
+              style={({ pressed }) => [s.handoverBtn, pressed && { opacity: 0.85 }]}
+            >
+              <AppIcon name="truck" size={18} color={C.onPrimary} />
+              <Text style={s.handoverBtnText}>Serahkan Stok ke Sales</Text>
+            </Pressable>
+          </View>
 
             <FlatList
               data={filteredProducts}
@@ -298,8 +259,14 @@ export default function OwnerProductsAndHistoryScreen() {
                         <Text style={s.priceVal}>{formatRupiah(item.factoryPrice)}</Text>
                       </View>
                     </View>
-                    <Pressable onPress={() => openEditProduct(item)} style={s.stokActionPill}>
-                      <Text style={s.stokActionText}>+ Stok / Ubah</Text>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        openAddStockModal(item);
+                      }}
+                      style={s.stokActionPill}
+                    >
+                      <Text style={s.stokActionText}>+ Stok</Text>
                     </Pressable>
                   </View>
                 </Pressable>
@@ -318,167 +285,41 @@ export default function OwnerProductsAndHistoryScreen() {
             >
               <AppIcon name="plus" size={26} color={C.onPrimary} />
             </Pressable>
-          </View>
-        ) : (
-          <FlatList
-            data={filteredMovements}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={s.listContent}
-            contentInsetAdjustmentBehavior="automatic"
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.primary]} />}
-            ListHeaderComponent={
-              <View style={s.filterBox}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterScroll}>
-                  <Pressable
-                    onPress={() => setSelectedSalesId("ALL")}
-                    style={[s.filterChip, selectedSalesId === "ALL" && s.filterChipActive]}
-                  >
-                    <Text style={[s.filterChipText, selectedSalesId === "ALL" && s.filterChipTextActive]}>
-                      Semua Sales
-                    </Text>
-                  </Pressable>
-                  {salesAccounts.map((acc) => (
-                    <Pressable
-                      key={acc.id}
-                      onPress={() => setSelectedSalesId(acc.id)}
-                      style={[s.filterChip, selectedSalesId === acc.id && s.filterChipActive]}
-                    >
-                      <Text style={[s.filterChipText, selectedSalesId === acc.id && s.filterChipTextActive]}>
-                        {acc.fullName}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                <TextInput
-                  style={s.dateInput}
-                  placeholder="Filter tanggal (YYYY-MM-DD), mis. 2026-12-25"
-                  placeholderTextColor={C.muted}
-                  value={dateFilter}
-                  onChangeText={setDateFilter}
-                />
-              </View>
-            }
-            renderItem={({ item }) => {
-              const isReturn = item.movementType === "SALES_RETURN_WAREHOUSE";
-              const isCancelled = Boolean(item.cancelledAt);
-              const allowCancel = canCancelStockMovement(profile, item);
-              return (
-                <View style={s.movCard}>
-                  <View style={s.rowBetween}>
-                    <View style={s.productLeft}>
-                      <View
-                        style={[
-                          s.circleIcon,
-                          isCancelled
-                            ? { backgroundColor: C.outline }
-                            : isReturn
-                              ? { backgroundColor: C.successBg }
-                              : { backgroundColor: C.primaryContainer },
-                        ]}
-                      >
-                        <AppIcon
-                          name="truck"
-                          size={18}
-                          color={isCancelled ? C.muted : isReturn ? C.success : C.primary}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[s.productName, isCancelled && s.strike]}>
-                          {isReturn ? "Kembali ke Gudang" : "Ambil Stok Gudang"}
-                        </Text>
-                        <Text style={s.productMeta}>
-                          {salesMap.get(item.salesId ?? "") ?? "Sales"} • {productMap.get(item.productId) ?? "Produk"}
-                        </Text>
-                        <Text style={s.productMeta}>
-                          {formatShortDate(item.createdAt)}, {formatShortTime(item.createdAt)}
-                          {isCancelled ? ` • Dibatalkan` : ""}
-                        </Text>
-                      </View>
-                    </View>
-                    <View
-                      style={[
-                        s.stockPill,
-                        isCancelled
-                          ? { backgroundColor: C.outline }
-                          : isReturn
-                            ? { backgroundColor: C.successBg }
-                            : { backgroundColor: C.primaryContainer },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          s.stockPillText,
-                          isCancelled
-                            ? { color: C.muted }
-                            : isReturn
-                              ? { color: C.success }
-                              : { color: C.primary },
-                        ]}
-                      >
-                        {isCancelled ? "Batal" : isReturn ? `+${item.qty} btl` : `${item.qty} btl`}
-                      </Text>
-                    </View>
-                  </View>
-                  {allowCancel && (
-                    <Pressable onPress={() => void handleCancelMovement(item)} style={s.cancelSmallBtn}>
-                      <Text style={s.cancelSmallText}>Batalkan Salah Input (Hari Ini)</Text>
-                    </Pressable>
-                  )}
-                </View>
-              );
-            }}
-            ListEmptyComponent={
-              <View style={s.emptyBox}>
-                <Text style={s.emptyText}>Belum ada riwayat ambil atau kembali barang.</Text>
-              </View>
-            }
-          />
-        )}
+        </View>
       </SheetBody>
 
       <FormSheetModal visible={isModalOpen} onClose={() => setIsModalOpen(false)}>
         <View style={s.modalCard}>
           <Text style={s.modalTitle}>{editingId ? "Ubah Produk & Harga" : "Tambah Produk"}</Text>
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
+          <View style={{ gap: 10 }}>
             <Text style={s.inputLabel}>Nama Produk</Text>
-            <TextInput style={s.input} value={name} onChangeText={setName} placeholder="Contoh: Kecap Mringin" />
+            <BottomSheetTextInput style={s.input} value={name} onChangeText={setName} placeholder="Contoh: Kecap Mringin" />
 
             <View style={s.twoCol}>
               <View style={{ flex: 1 }}>
                 <Text style={s.inputLabel}>Varian</Text>
-                <TextInput style={s.input} value={variant} onChangeText={setVariant} />
+                <BottomSheetTextInput style={s.input} value={variant} onChangeText={setVariant} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.inputLabel}>Ukuran (ml)</Text>
-                <TextInput style={s.input} value={sizeMl} onChangeText={setSizeMl} keyboardType="numeric" />
+                <BottomSheetTextInput style={s.input} value={sizeMl} onChangeText={setSizeMl} keyboardType="numeric" />
               </View>
             </View>
 
             <View style={s.twoCol}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.inputLabel}>Harga ke Toko (Rp)</Text>
-                <TextInput style={s.input} value={storePrice} onChangeText={setStorePrice} keyboardType="numeric" />
-              </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.inputLabel}>Setoran Owner (Rp)</Text>
-                <TextInput style={s.input} value={factoryPrice} onChangeText={setFactoryPrice} keyboardType="numeric" />
-              </View>
-            </View>
-
-            <View style={s.twoCol}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.inputLabel}>Bagian Sales (Rp)</Text>
-                <TextInput style={s.input} value={salesMargin} onChangeText={setSalesMargin} keyboardType="numeric" />
+                <BottomSheetTextInput style={s.input} value={factoryPrice} onChangeText={setFactoryPrice} keyboardType="numeric" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.inputLabel}>Harga Jual Toko (Rp)</Text>
-                <TextInput style={s.input} value={retailPrice} onChangeText={setRetailPrice} keyboardType="numeric" />
+                <BottomSheetTextInput style={s.input} value={retailPrice} onChangeText={setRetailPrice} keyboardType="numeric" />
               </View>
             </View>
 
             <Text style={s.inputLabel}>Stok Gudang (botol)</Text>
-            <TextInput style={s.input} value={warehouseStock} onChangeText={setWarehouseStock} keyboardType="numeric" />
-          </ScrollView>
+            <BottomSheetTextInput style={s.input} value={warehouseStock} onChangeText={setWarehouseStock} keyboardType="numeric" />
+          </View>
 
           <View style={s.modalActions}>
             <Pressable onPress={() => setIsModalOpen(false)} style={s.btnSecondary}>
@@ -488,6 +329,40 @@ export default function OwnerProductsAndHistoryScreen() {
               <Text style={s.btnPrimaryText}>{saving ? "Menyimpan..." : "Simpan Produk"}</Text>
             </Pressable>
           </View>
+        </View>
+      </FormSheetModal>
+
+      <FormSheetModal visible={Boolean(stockModalProduct)} onClose={() => setStockModalProduct(null)}>
+        <View style={s.modalCard}>
+          <Text style={s.modalTitle}>Tambah Stok Gudang</Text>
+          {stockModalProduct && (
+            <>
+              <Text style={s.productMeta}>
+                {stockModalProduct.name} ({stockModalProduct.sizeMl} ml) • Stok saat ini:{" "}
+                {stockModalProduct.warehouseStock} btl
+              </Text>
+              <Text style={s.inputLabel}>Jumlah Tambahan Stok (botol)</Text>
+              <BottomSheetTextInput
+                style={s.input}
+                value={addStockQty}
+                onChangeText={setAddStockQty}
+                keyboardType="numeric"
+                placeholder="Contoh: 50"
+              />
+              <Text style={s.productMeta}>
+                Total setelah ditambah:{" "}
+                {stockModalProduct.warehouseStock + Math.max(0, Number(addStockQty) || 0)} botol
+              </Text>
+              <View style={s.modalActions}>
+                <Pressable onPress={() => setStockModalProduct(null)} style={s.btnSecondary}>
+                  <Text style={s.btnSecondaryText}>Batal</Text>
+                </Pressable>
+                <Pressable onPress={() => void handleAddStock()} disabled={addingStock} style={s.btnPrimary}>
+                  <Text style={s.btnPrimaryText}>{addingStock ? "Menyimpan..." : "+ Tambah Stok"}</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </View>
       </FormSheetModal>
 
@@ -530,6 +405,21 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 6,
     paddingBottom: 4,
+    gap: 10,
+  },
+  handoverBtn: {
+    backgroundColor: C.primary,
+    borderRadius: 9999,
+    paddingVertical: 12,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 8,
+  },
+  handoverBtnText: {
+    color: C.onPrimary,
+    fontSize: 13,
+    fontFamily: FontFamily.headingExtraBold,
   },
   searchInput: {
     backgroundColor: C.card,
@@ -718,7 +608,6 @@ const s = StyleSheet.create({
   modalCard: {
     width: "100%",
     maxWidth: 480,
-    maxHeight: "92%",
     backgroundColor: C.card,
     paddingHorizontal: 20,
     paddingVertical: 14,

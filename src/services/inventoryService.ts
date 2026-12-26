@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import * as Crypto from "expo-crypto";
 import { getActiveUserId } from "@/lib/activeUser";
 import { readCache, writeCache } from "@/lib/localStore";
@@ -21,6 +22,12 @@ let productsCache: readonly Product[] = [];
 let inventoryCache: readonly SalesInventory[] = [];
 let storesCache: readonly Store[] = [];
 let movementsCache: readonly StockMovement[] = [];
+let salesAccountsCache: readonly Profile[] = [];
+
+const CACHE_TTL_MS = 30_000;
+const fetchedAt: Record<string, number> = {};
+const isFresh = (key: string, force?: boolean) =>
+  !force && fetchedAt[key] !== undefined && Date.now() - fetchedAt[key] < CACHE_TTL_MS;
 
 export function subscribeProducts(listener: (products: readonly Product[]) => void): () => void {
   productListeners.add(listener);
@@ -66,6 +73,10 @@ export function getCachedStockMovements(): StockMovement[] {
   return movementsCache.map((m) => ({ ...m }));
 }
 
+export function getCachedSalesAccounts(): Profile[] {
+  return salesAccountsCache.map((a) => ({ ...a }));
+}
+
 async function publishProducts(): Promise<Product[]> {
   if (productsBase) {
     productsCache = applyToProducts(productsBase.data, notIncluded(await readActiveQueue(), productsBase));
@@ -94,8 +105,18 @@ subscribeQueue(async (event) => {
   }
 });
 
-export async function fetchProducts(): Promise<Product[]> {
+export async function fetchProducts(options?: { force?: boolean }): Promise<Product[]> {
   const owner = getActiveUserId() ?? "shared";
+  if (!productsBase) {
+    const warm = await readCache<Snapshot<Product[]>>(owner, "products").catch(() => null);
+    if (warm) {
+      productsBase = warm;
+      await publishProducts();
+    }
+  }
+  if (productsBase && isFresh("products", options?.force)) {
+    return publishProducts();
+  }
   try {
     productsBase = await loadSnapshot(() =>
       readRemote(async () => {
@@ -121,6 +142,7 @@ export async function fetchProducts(): Promise<Product[]> {
         }));
       })
     );
+    fetchedAt.products = Date.now();
     void writeCache(owner, "products", productsBase).catch(() => {});
   } catch (err) {
     const cached = await readCache<Snapshot<Product[]>>(owner, "products").catch(() => null);
@@ -159,11 +181,50 @@ export async function upsertProduct(input: {
 
   const { error } = await query;
   if (error) throw new Error(error.message);
-  await fetchProducts();
+  await fetchProducts({ force: true });
 }
 
-export async function fetchSalesInventory(salesId?: string): Promise<SalesInventory[]> {
+export async function addWarehouseStock(productId: string, addQty: number): Promise<void> {
+  if (addQty <= 0) throw new Error("Jumlah penambahan stok harus lebih dari 0.");
+  const current = productsCache.find((p) => p.id === productId);
+  let baseStock = current?.warehouseStock;
+  if (baseStock === undefined) {
+    const { data, error } = await supabase
+      .from("products")
+      .select("warehouse_stock")
+      .eq("id", productId)
+      .single();
+    if (error) throw new Error(error.message);
+    baseStock = data.warehouse_stock;
+  }
+  const { error } = await supabase
+    .from("products")
+    .update({
+      warehouse_stock: (baseStock ?? 0) + addQty,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", productId);
+  if (error) throw new Error(error.message);
+  await fetchProducts({ force: true });
+}
+
+export async function fetchSalesInventory(
+  salesId?: string,
+  options?: { force?: boolean }
+): Promise<SalesInventory[]> {
   const cacheOwner = salesId ?? "all";
+  const cacheKey = `inventory:${cacheOwner}`;
+  if (!inventoryBase || inventoryScope !== cacheOwner) {
+    const warm = await readCache<Snapshot<SalesInventory[]>>(cacheOwner, "sales_inventory").catch(() => null);
+    if (warm) {
+      inventoryScope = cacheOwner;
+      inventoryBase = warm;
+      await publishInventory();
+    }
+  }
+  if (inventoryBase && inventoryScope === cacheOwner && isFresh(cacheKey, options?.force)) {
+    return publishInventory();
+  }
   let base: Snapshot<readonly SalesInventory[]>;
   try {
     base = await loadSnapshot(() =>
@@ -182,6 +243,7 @@ export async function fetchSalesInventory(salesId?: string): Promise<SalesInvent
         }));
       })
     );
+    fetchedAt[cacheKey] = Date.now();
     void writeCache(cacheOwner, "sales_inventory", base).catch(() => {});
   } catch (err) {
     const cached = await readCache<Snapshot<SalesInventory[]>>(cacheOwner, "sales_inventory").catch(() => null);
@@ -193,21 +255,78 @@ export async function fetchSalesInventory(salesId?: string): Promise<SalesInvent
   return publishInventory();
 }
 
-export async function fetchActiveSalesAccounts(): Promise<Profile[]> {
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("id, full_name, role, is_active, created_at")
-    .eq("role", "sales")
-    .order("full_name", { ascending: true });
+export async function fetchActiveSalesAccounts(options?: { force?: boolean }): Promise<Profile[]> {
+  if (salesAccountsCache.length === 0) {
+    const warm = await readCache<Profile[]>("owner", "sales_accounts").catch(() => null);
+    if (warm && warm.length > 0) salesAccountsCache = warm;
+  }
+  if (salesAccountsCache.length > 0 && isFresh("sales_accounts", options?.force)) {
+    return getCachedSalesAccounts();
+  }
+  try {
+    const list = await readRemote(async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, role, is_active, created_at")
+        .eq("role", "sales")
+        .order("full_name", { ascending: true });
 
+      if (error) throw new Error(error.message);
+      return (data ?? []).map((row) => ({
+        id: row.id,
+        fullName: row.full_name,
+        role: "sales" as const,
+        isActive: Boolean(row.is_active),
+        createdAt: row.created_at,
+      }));
+    });
+    salesAccountsCache = list;
+    fetchedAt.sales_accounts = Date.now();
+    void writeCache("owner", "sales_accounts", list).catch(() => {});
+    return getCachedSalesAccounts();
+  } catch (err) {
+    if (salesAccountsCache.length > 0) return getCachedSalesAccounts();
+    const cached = await readCache<Profile[]>("owner", "sales_accounts").catch(() => null);
+    if (!cached) throw err;
+    salesAccountsCache = cached;
+    return getCachedSalesAccounts();
+  }
+}
+
+export async function createSalesAccountByOwner(input: {
+  fullName: string;
+  email: string;
+  password: string;
+  activateImmediately: boolean;
+}): Promise<void> {
+  const url = process.env.EXPO_PUBLIC_SUPABASE_URL || "";
+  const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
+  if (!url || !anonKey) throw new Error("Konfigurasi Supabase belum lengkap.");
+
+  // Client terisolasi tanpa persistSession agar sesi Owner yang sedang login tidak tertimpa
+  const isolatedClient = createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { data, error } = await isolatedClient.auth.signUp({
+    email: input.email.trim(),
+    password: input.password,
+    options: {
+      data: {
+        full_name: input.fullName.trim(),
+        role: "sales",
+      },
+    },
+  });
   if (error) throw new Error(error.message);
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    fullName: row.full_name,
-    role: "sales",
-    isActive: Boolean(row.is_active),
-    createdAt: row.created_at,
-  }));
+
+  if (input.activateImmediately && data.user?.id) {
+    await setAccountActiveStatus(data.user.id, true);
+  }
 }
 
 export async function setAccountActiveStatus(userId: string, isActive: boolean): Promise<void> {
@@ -216,6 +335,33 @@ export async function setAccountActiveStatus(userId: string, isActive: boolean):
     p_is_active: isActive,
   });
   if (error) throw new Error(error.message);
+  salesAccountsCache = salesAccountsCache.map((a) =>
+    a.id === userId ? { ...a, isActive } : a
+  );
+  void writeCache("owner", "sales_accounts", salesAccountsCache).catch(() => {});
+}
+
+export async function updateSalesAccountName(userId: string, fullName: string): Promise<void> {
+  const cleanName = fullName.trim();
+  if (!cleanName) throw new Error("Nama sales wajib diisi.");
+  const { error } = await supabase
+    .from("profiles")
+    .update({ full_name: cleanName })
+    .eq("id", userId);
+  if (error) throw new Error(error.message);
+  await fetchActiveSalesAccounts({ force: true });
+}
+
+export async function removeSalesAccount(userId: string): Promise<"deleted" | "deactivated"> {
+  const { error } = await supabase.from("profiles").delete().eq("id", userId);
+  if (!error) {
+    salesAccountsCache = salesAccountsCache.filter((a) => a.id !== userId);
+    void writeCache("owner", "sales_accounts", salesAccountsCache).catch(() => {});
+    return "deleted";
+  }
+  // Jika sudah punya riwayat nota/setoran, nonaktifkan akun agar data historis tetap aman
+  await setAccountActiveStatus(userId, false);
+  return "deactivated";
 }
 
 export async function transferWarehouseToSales(
@@ -229,7 +375,11 @@ export async function transferWarehouseToSales(
     p_qty: qty,
   });
   if (error) throw new Error(error.message);
-  await Promise.all([fetchProducts(), fetchSalesInventory()]);
+  await Promise.all([
+    fetchProducts({ force: true }),
+    fetchSalesInventory(undefined, { force: true }),
+    fetchStockMovements({ force: true }),
+  ]);
 }
 
 export async function salesPickupStock(input: {
@@ -280,8 +430,21 @@ export async function cancelStockMovementSameDay(
 export async function fetchStockMovements(filter?: {
   salesId?: string;
   limit?: number;
+  force?: boolean;
 }): Promise<StockMovement[]> {
   const cacheOwner = filter?.salesId ?? "all";
+  const cacheKey = `movements:${cacheOwner}`;
+  if (movementsCache.length === 0) {
+    const warm = await readCache<StockMovement[]>(cacheOwner, "stock_movements").catch(() => null);
+    if (warm && warm.length > 0) {
+      movementsCache = warm;
+      const warmSnap = getCachedStockMovements();
+      movementListeners.forEach((fn) => fn(warmSnap));
+    }
+  }
+  if (movementsCache.length > 0 && isFresh(cacheKey, filter?.force)) {
+    return getCachedStockMovements();
+  }
   try {
     movementsCache = await readRemote(async () => {
       let query = supabase
@@ -309,6 +472,7 @@ export async function fetchStockMovements(filter?: {
         createdAt: row.created_at,
       }));
     });
+    fetchedAt[cacheKey] = Date.now();
     void writeCache(cacheOwner, "stock_movements", movementsCache).catch(() => {});
   } catch (err) {
     const cached = await readCache<StockMovement[]>(cacheOwner, "stock_movements").catch(() => null);
@@ -321,7 +485,18 @@ export async function fetchStockMovements(filter?: {
   return snapshot;
 }
 
-export async function fetchStores(): Promise<Store[]> {
+export async function fetchStores(options?: { force?: boolean }): Promise<Store[]> {
+  if (storesCache.length === 0) {
+    const warm = await readCache<Store[]>("shared", "stores").catch(() => null);
+    if (warm && warm.length > 0) {
+      storesCache = warm;
+      const warmSnap = getCachedStores();
+      storeListeners.forEach((fn) => fn(warmSnap));
+    }
+  }
+  if (storesCache.length > 0 && isFresh("stores", options?.force)) {
+    return getCachedStores();
+  }
   try {
     storesCache = await readRemote(async () => {
       const { data, error } = await supabase
@@ -339,6 +514,7 @@ export async function fetchStores(): Promise<Store[]> {
         createdAt: row.created_at,
       }));
     });
+    fetchedAt.stores = Date.now();
     void writeCache("shared", "stores", storesCache).catch(() => {});
   } catch (err) {
     const cached = await readCache<Store[]>("shared", "stores").catch(() => null);
@@ -368,7 +544,7 @@ export async function createStore(input: {
     .single();
 
   if (error) throw new Error(error.message);
-  await fetchStores();
+  await fetchStores({ force: true });
   return {
     id: data.id,
     name: data.name,
@@ -377,4 +553,28 @@ export async function createStore(input: {
     createdBy: data.created_by,
     createdAt: data.created_at,
   };
+}
+
+export async function updateStore(input: {
+  id: string;
+  name: string;
+  address: string;
+  phone: string;
+}): Promise<void> {
+  const { error } = await supabase
+    .from("stores")
+    .update({
+      name: input.name.trim(),
+      address: input.address.trim(),
+      phone: input.phone.trim(),
+    })
+    .eq("id", input.id);
+  if (error) throw new Error(error.message);
+  await fetchStores({ force: true });
+}
+
+export async function deleteStore(id: string): Promise<void> {
+  const { error } = await supabase.from("stores").delete().eq("id", id);
+  if (error) throw new Error("Toko yang sudah memiliki nota tidak dapat dihapus.");
+  await fetchStores({ force: true });
 }

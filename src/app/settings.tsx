@@ -99,13 +99,13 @@ export default function SettingsScreen() {
                   <AppIcon name="chevron-right" size={20} color={C.muted} />
                 </Pressable>
 
-                <Pressable onPress={() => router.push("/owner/products?tab=riwayat")} style={s.menuCard}>
+                <Pressable onPress={() => router.push("/owner/history")} style={s.menuCard}>
                   <View style={[s.iconCircle, { backgroundColor: C.warningBg }]}>
                     <AppIcon name="history" size={20} color={C.onWarning} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={s.menuTitle}>Riwayat Aktivitas Stok</Text>
-                    <Text style={s.menuSub}>Pantau ambil &amp; kembali barang semua sales</Text>
+                    <Text style={s.menuTitle}>Riwayat Aktivitas</Text>
+                    <Text style={s.menuSub}>Catatan stok, setoran, dan nota</Text>
                   </View>
                   <AppIcon name="chevron-right" size={20} color={C.muted} />
                 </Pressable>

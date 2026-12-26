@@ -14,8 +14,13 @@ import { AppIcon } from "@/components/app-icon";
 import { BlueHeader, FormSheetModal, OwnerBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatRupiah, formatShortDate, WireframeTheme } from "@/constants/theme";
 import { calculateRemainingConsignment } from "@/services/domainRules";
-import { fetchActiveSalesAccounts, fetchStores } from "@/services/inventoryService";
-import { fetchNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
+import {
+  fetchActiveSalesAccounts,
+  fetchStores,
+  getCachedSalesAccounts,
+  getCachedStores,
+} from "@/services/inventoryService";
+import { fetchNotes, getCachedNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
 import { handoverNoteAssignment } from "@/services/settlementService";
 import { Profile, Store } from "@/types/domain";
 
@@ -27,21 +32,22 @@ function showMsg(title: string, msg: string) {
 }
 
 export default function OwnerTagihanScreen() {
-  const [notes, setNotes] = useState<NoteWithItems[]>([]);
-  const [stores, setStores] = useState<Store[]>([]);
-  const [salesAccounts, setSalesAccounts] = useState<Profile[]>([]);
+  const [notes, setNotes] = useState<NoteWithItems[]>(() => getCachedNotes());
+  const [stores, setStores] = useState<Store[]>(() => getCachedStores());
+  const [salesAccounts, setSalesAccounts] = useState<Profile[]>(() => getCachedSalesAccounts());
   const [selectedSalesId, setSelectedSalesId] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "COMPLETED" | "CANCELLED">("ALL");
   const [refreshing, setRefreshing] = useState(false);
 
   const [handoverTarget, setHandoverTarget] = useState<NoteWithItems | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
       const [nts, stList, accs] = await Promise.all([
-        fetchNotes({ activeConsignmentOnly: true, limit: 200 }),
-        fetchStores(),
-        fetchActiveSalesAccounts(),
+        fetchNotes({ limit: 200, force }),
+        fetchStores({ force }),
+        fetchActiveSalesAccounts({ force }),
       ]);
       setNotes(nts);
       setStores(stList);
@@ -61,7 +67,7 @@ export default function OwnerTagihanScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadData();
+      await loadData(true);
     } finally {
       setRefreshing(false);
     }
@@ -73,18 +79,24 @@ export default function OwnerTagihanScreen() {
 
   const activeBillings = useMemo(() => {
     return notes.filter((entry) => {
-      if (entry.note.noteType !== "CONSIGNMENT" || entry.note.lifecycleStatus !== "ACTIVE") return false;
-      const totalRem = entry.items.reduce((sum, it) => sum + calculateRemainingConsignment(it), 0);
-      if (totalRem <= 0) return false;
+      const isCancelled = entry.note.lifecycleStatus === "CANCELLED";
+      const isCompleted = entry.note.lifecycleStatus === "COMPLETED";
+      const isActive = entry.note.lifecycleStatus === "ACTIVE";
+
+      if (statusFilter === "ACTIVE" && !isActive) return false;
+      if (statusFilter === "COMPLETED" && !isCompleted) return false;
+      if (statusFilter === "CANCELLED" && !isCancelled) return false;
+
       if (selectedSalesId !== "ALL" && entry.note.assignedSalesId !== selectedSalesId) return false;
       return true;
     });
-  }, [notes, selectedSalesId]);
+  }, [notes, selectedSalesId, statusFilter]);
 
   const summary = useMemo(() => {
     let totalBottles = 0;
     let totalValue = 0;
     for (const entry of activeBillings) {
+      if (entry.note.lifecycleStatus !== "ACTIVE") continue;
       for (const it of entry.items) {
         const rem = calculateRemainingConsignment(it);
         totalBottles += rem;
@@ -111,8 +123,8 @@ export default function OwnerTagihanScreen() {
   return (
     <ScreenFrame>
       <BlueHeader
-        title="Tagihan"
-        subtitle="Nota merah & putih bersisa"
+        title="Tagihan & Semua Nota"
+        subtitle="Daftar seluruh nota merah, putih, lunas, & batal"
       />
       <SheetBody>
         <FlatList
@@ -132,6 +144,24 @@ export default function OwnerTagihanScreen() {
               </View>
 
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
+                {(
+                  [
+                    { key: "ALL", label: "Semua" },
+                    { key: "ACTIVE", label: "Aktif" },
+                    { key: "COMPLETED", label: "Lunas" },
+                    { key: "CANCELLED", label: "Batal" },
+                  ] as const
+                ).map((st) => (
+                  <Pressable
+                    key={st.key}
+                    onPress={() => setStatusFilter(st.key)}
+                    style={[s.filterPill, statusFilter === st.key && s.filterPillActive]}
+                  >
+                    <Text style={[s.filterText, statusFilter === st.key && s.filterTextActive]}>
+                      {st.label}
+                    </Text>
+                  </Pressable>
+                ))}
                 <Pressable
                   onPress={() => setSelectedSalesId("ALL")}
                   style={[s.filterPill, selectedSalesId === "ALL" && s.filterPillActive]}
@@ -161,7 +191,12 @@ export default function OwnerTagihanScreen() {
               (sum, it) => sum + calculateRemainingConsignment(it) * it.storePriceSnapshot,
               0
             );
-            const isRed = item.note.colorStatus === "RED";
+            const isCancelled = item.note.lifecycleStatus === "CANCELLED";
+            const isCompleted = item.note.lifecycleStatus === "COMPLETED";
+            const isRed = item.note.colorStatus === "RED" && !isCancelled;
+            const displayVal = isCompleted
+              ? item.items.reduce((sum, it) => sum + it.qtyPaid * it.storePriceSnapshot, 0)
+              : remValue;
 
             return (
               <View style={s.card}>
@@ -169,17 +204,47 @@ export default function OwnerTagihanScreen() {
                   onPress={() => router.push({ pathname: "/notes/[id]", params: { id: item.note.id } })}
                   style={s.cardTop}
                 >
-                  <View style={[s.circleIcon, { backgroundColor: isRed ? C.errorBg : C.successBg }]}>
-                    <AppIcon name="store" size={18} color={isRed ? C.error : C.success} />
+                  <View
+                    style={[
+                      s.circleIcon,
+                      { backgroundColor: isCancelled ? C.outline : isRed ? C.errorBg : C.successBg },
+                    ]}
+                  >
+                    <AppIcon name="store" size={18} color={isCancelled ? C.muted : isRed ? C.error : C.success} />
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <View style={s.rowBetween}>
-                      <Text style={s.storeName} numberOfLines={1}>
+                      <Text
+                        style={[s.storeName, isCancelled && { textDecorationLine: "line-through", color: C.muted }]}
+                        numberOfLines={1}
+                      >
                         {storeMap.get(item.note.storeId) ?? "Toko"}
                       </Text>
-                      <View style={[s.badge, isRed ? { backgroundColor: C.error } : s.whiteBadge]}>
-                        <Text style={[s.badgeText, isRed ? { color: C.onPrimary } : { color: C.onSurface }]}>
-                          {isRed ? "Nota Merah" : "Nota Putih"}
+                      <View
+                        style={[
+                          s.badge,
+                          isCancelled
+                            ? { backgroundColor: C.muted }
+                            : isRed
+                              ? { backgroundColor: C.error }
+                              : isCompleted
+                                ? { backgroundColor: C.success }
+                                : s.whiteBadge,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.badgeText,
+                            isCancelled || isRed || isCompleted ? { color: C.onPrimary } : { color: C.onSurface },
+                          ]}
+                        >
+                          {isCancelled
+                            ? "Batal"
+                            : isRed
+                              ? "Nota Merah"
+                              : isCompleted
+                                ? "Lunas"
+                                : "Nota Putih"}
                         </Text>
                       </View>
                     </View>
@@ -187,17 +252,22 @@ export default function OwnerTagihanScreen() {
                       {formatShortDate(item.note.createdAt)} • {salesMap.get(item.note.assignedSalesId) ?? "Sales"}
                     </Text>
                     <View style={s.rowBetween}>
-                      <Text style={s.qtyText}>
-                        {totalInitial} botol • <Text style={s.sisaHighlight}>sisa {totalRem}</Text>
+                      <Text style={[s.qtyText, isCancelled && { textDecorationLine: "line-through", color: C.muted }]}>
+                        {totalInitial} botol {!isCancelled && totalRem > 0 ? "• " : ""}
+                        {!isCancelled && totalRem > 0 ? <Text style={s.sisaHighlight}>sisa {totalRem}</Text> : null}
                       </Text>
-                      <Text style={s.valText}>{formatRupiah(remValue)}</Text>
+                      <Text style={[s.valText, isCancelled && { textDecorationLine: "line-through", color: C.muted }]}>
+                        {formatRupiah(displayVal)}
+                      </Text>
                     </View>
                   </View>
                 </Pressable>
 
-                <Pressable onPress={() => setHandoverTarget(item)} style={s.handoverBtn}>
-                  <Text style={s.handoverBtnText}>Pindahkan Tugas Tagih</Text>
-                </Pressable>
+                {item.note.lifecycleStatus === "ACTIVE" && (
+                  <Pressable onPress={() => setHandoverTarget(item)} style={s.handoverBtn}>
+                    <Text style={s.handoverBtnText}>Pindahkan Tugas Tagih</Text>
+                  </Pressable>
+                )}
               </View>
             );
           }}

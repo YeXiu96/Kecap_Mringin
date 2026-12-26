@@ -13,8 +13,8 @@ import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { calculateRemainingConsignment } from "@/services/domainRules";
-import { fetchStores } from "@/services/inventoryService";
-import { fetchNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
+import { fetchStores, getCachedStores } from "@/services/inventoryService";
+import { fetchNotes, getCachedNotes, NoteWithItems, subscribeNotes } from "@/services/noteService";
 import { Store } from "@/types/domain";
 
 const C = WireframeTheme.colors;
@@ -26,8 +26,8 @@ export default function NotesListScreen() {
   const isOwner = profile?.role === "owner";
   const params = useLocalSearchParams<{ filter?: string }>();
 
-  const [notes, setNotes] = useState<NoteWithItems[]>([]);
-  const [stores, setStores] = useState<Store[]>([]);
+  const [notes, setNotes] = useState<NoteWithItems[]>(() => getCachedNotes());
+  const [stores, setStores] = useState<Store[]>(() => getCachedStores());
   const [filter, setFilter] = useState<NoteFilter>(
     params.filter === "RED"
       ? "RED"

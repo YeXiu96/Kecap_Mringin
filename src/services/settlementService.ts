@@ -1,13 +1,13 @@
-import * as Crypto from "expo-crypto";
 import { readCache, writeCache } from "@/lib/localStore";
 import { readRemote } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
 import { calculateExpectedSettlement } from "@/services/calculationService";
 import { fetchSalesInventory, getCachedSalesInventory } from "@/services/inventoryService";
-import { fetchNotes } from "@/services/noteService";
+import { fetchNotes, invalidateNoteCache } from "@/services/noteService";
 import { applyToSettlements, applyToUnsettledPayments, notIncluded, Snapshot } from "@/services/pendingOperations";
 import { loadSnapshot, readActiveQueue, submitOperation, subscribeQueue } from "@/services/syncService";
 import { NotePayment, Settlement } from "@/types/domain";
+import * as Crypto from "expo-crypto";
 
 const settlementListeners = new Set<(items: readonly Settlement[]) => void>();
 /** Data server terakhir. Yang ditampilkan ke layar adalah data ini ditambah isi antrean. */
@@ -15,6 +15,13 @@ let settlementsBase: Snapshot<readonly Settlement[]> | null = null;
 /** Sales yang setorannya sedang ditampilkan; "all" untuk owner. */
 let settlementsScope = "all";
 let unsettledBase: Snapshot<readonly NotePayment[]> | null = null;
+let settlementsCache: readonly Settlement[] = [];
+const CACHE_TTL_MS = 30_000;
+const fetchedAt: Record<string, number> = {};
+
+export function getCachedSettlements(): Settlement[] {
+  return settlementsCache.map((s) => ({ ...s }));
+}
 
 export function subscribeSettlements(listener: (items: readonly Settlement[]) => void): () => void {
   settlementListeners.add(listener);
@@ -26,6 +33,7 @@ export function subscribeSettlements(listener: (items: readonly Settlement[]) =>
 async function publishSettlements(): Promise<Settlement[]> {
   const base = settlementsBase ?? { data: [], seq: 0 };
   const snapshot = applyToSettlements(base.data, notIncluded(await readActiveQueue(), base));
+  settlementsCache = snapshot;
   settlementListeners.forEach((fn) => fn(snapshot));
   return snapshot;
 }
@@ -39,12 +47,33 @@ subscribeQueue(async (event) => {
   if (!settlementsBase) return;
   await publishSettlements();
   if (event === "server") {
-    void fetchSettlements(settlementsScope === "all" ? undefined : settlementsScope).catch(() => {});
+    void fetchSettlements(settlementsScope === "all" ? undefined : settlementsScope).catch(() => { });
   }
 });
 
-export async function fetchSettlements(salesId?: string): Promise<Settlement[]> {
+export async function fetchSettlements(
+  salesId?: string,
+  options?: { force?: boolean }
+): Promise<Settlement[]> {
   const cacheOwner = salesId ?? "all";
+  const cacheKey = `settlements:${cacheOwner}`;
+  if (!settlementsBase || settlementsScope !== cacheOwner) {
+    const warm = await readCache<Snapshot<Settlement[]>>(cacheOwner, "settlements").catch(() => null);
+    if (warm) {
+      settlementsScope = cacheOwner;
+      settlementsBase = warm;
+      await publishSettlements();
+    }
+  }
+  if (
+    settlementsBase &&
+    settlementsScope === cacheOwner &&
+    !options?.force &&
+    fetchedAt[cacheKey] !== undefined &&
+    Date.now() - fetchedAt[cacheKey] < CACHE_TTL_MS
+  ) {
+    return publishSettlements();
+  }
   let base: Snapshot<readonly Settlement[]>;
   try {
     base = await loadSnapshot(() =>
@@ -74,7 +103,8 @@ export async function fetchSettlements(salesId?: string): Promise<Settlement[]> 
         }));
       })
     );
-    void writeCache(cacheOwner, "settlements", base).catch(() => {});
+    fetchedAt[cacheKey] = Date.now();
+    void writeCache(cacheOwner, "settlements", base).catch(() => { });
   } catch (err) {
     const cached = await readCache<Snapshot<Settlement[]>>(cacheOwner, "settlements").catch(() => null);
     if (!cached) throw err;
@@ -115,7 +145,7 @@ export async function fetchUnsettledPayments(salesId?: string): Promise<NotePaym
         }));
       })
     );
-    void writeCache(cacheOwner, "unsettled_payments", unsettledBase).catch(() => {});
+    void writeCache(cacheOwner, "unsettled_payments", unsettledBase).catch(() => { });
   } catch (err) {
     const cached = await readCache<Snapshot<NotePayment[]>>(cacheOwner, "unsettled_payments").catch(() => null);
     if (!cached) throw err;
@@ -153,14 +183,23 @@ export async function confirmSettlement(input: {
   settlementId: string;
   isMatch: boolean;
   discrepancyNote?: string;
+  submittedCash?: number;
+  submittedGoodStock?: number;
+  submittedDamagedStock?: number;
 }): Promise<void> {
   const { error } = await supabase.rpc("confirm_settlement", {
     p_settlement_id: input.settlementId,
     p_is_match: input.isMatch,
     p_discrepancy_note: input.discrepancyNote ?? null,
+    p_submitted_cash: input.submittedCash ?? null,
+    p_submitted_good_stock: input.submittedGoodStock ?? null,
+    p_submitted_damaged_stock: input.submittedDamagedStock ?? null,
   });
   if (error) throw new Error(error.message);
-  await Promise.all([fetchSettlements(), fetchSalesInventory()]);
+  await Promise.all([
+    fetchSettlements(undefined, { force: true }),
+    fetchSalesInventory(undefined, { force: true }),
+  ]);
 }
 
 export async function handoverNoteAssignment(noteId: string, newSalesId: string): Promise<void> {
@@ -169,7 +208,8 @@ export async function handoverNoteAssignment(noteId: string, newSalesId: string)
     p_new_sales_id: newSalesId,
   });
   if (error) throw new Error(error.message);
-  await fetchNotes();
+  invalidateNoteCache(noteId);
+  await fetchNotes({ force: true });
 }
 
 export async function cancelNote(noteId: string, reason: string): Promise<void> {
@@ -178,5 +218,6 @@ export async function cancelNote(noteId: string, reason: string): Promise<void> 
     p_reason: reason,
   });
   if (error) throw new Error(error.message);
-  await fetchNotes();
+  invalidateNoteCache(noteId);
+  await fetchNotes({ force: true });
 }

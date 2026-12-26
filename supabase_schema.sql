@@ -1194,11 +1194,14 @@ begin
 end;
 $$;
 
--- Owner mengonfirmasi setoran (cocok atau catat selisih)
+-- Owner mengonfirmasi setoran (cocok atau catat selisih, sekaligus bisa koreksi angka diterima)
 create or replace function public.confirm_settlement(
   p_settlement_id uuid,
   p_is_match boolean,
-  p_discrepancy_note text default null
+  p_discrepancy_note text default null,
+  p_submitted_cash int default null,
+  p_submitted_good_stock int default null,
+  p_submitted_damaged_stock int default null
 )
 returns void
 language plpgsql
@@ -1224,7 +1227,13 @@ begin
 
   update public.settlements
   set status = case when p_is_match then 'CONFIRMED' else 'DISCREPANCY' end,
-      discrepancy_note = coalesce(nullif(trim(coalesce(p_discrepancy_note, '')), ''), discrepancy_note),
+      submitted_cash = coalesce(p_submitted_cash, submitted_cash),
+      submitted_good_stock = coalesce(p_submitted_good_stock, submitted_good_stock),
+      submitted_damaged_stock = coalesce(p_submitted_damaged_stock, submitted_damaged_stock),
+      discrepancy_note = case
+        when p_is_match then null
+        else coalesce(nullif(trim(coalesce(p_discrepancy_note, '')), ''), discrepancy_note)
+      end,
       confirmed_by = auth.uid()
   where id = p_settlement_id;
 
