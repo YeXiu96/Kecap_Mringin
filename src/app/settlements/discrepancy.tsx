@@ -5,10 +5,12 @@ import { fetchActiveSalesAccounts, getCachedSalesAccounts } from "@/services/inv
 import { confirmSettlement, fetchSettlements, getCachedSettlements } from "@/services/settlementService";
 import { Profile, Settlement } from "@/types/domain";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -36,6 +38,19 @@ export default function RecordDiscrepancyScreen() {
   const [receivedDamaged, setReceivedDamaged] = useState(cachedInit ? cachedInit.submittedDamagedStock : 0);
   const [note, setNote] = useState(cachedInit?.discrepancyNote ?? "");
   const [submitting, setSubmitting] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const scrollRef = useRef<any>(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const s1 = Keyboard.addListener(showEvent, (e) => setKeyboardHeight(e.endCoordinates.height));
+    const s2 = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     try {
@@ -141,7 +156,12 @@ export default function RecordDiscrepancyScreen() {
         showBack
       />
       <SheetBody>
-        <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={[s.body, { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 24 : 32 }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           {/* Uang Diterima */}
           <View style={s.card}>
             <View style={s.rowBetween}>
@@ -247,6 +267,7 @@ export default function RecordDiscrepancyScreen() {
               style={s.noteInput}
               value={note}
               onChangeText={setNote}
+              onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)}
               placeholder="Contoh: 1 botol jatuh saat bongkar muat"
               placeholderTextColor={C.muted}
             />

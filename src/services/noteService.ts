@@ -3,6 +3,7 @@ import { getActiveUserId } from "@/lib/activeUser";
 import { readCache, writeCache } from "@/lib/localStore";
 import { readRemote } from "@/lib/network";
 import { supabase } from "@/lib/supabase";
+import type { CompressedPhoto } from "@/services/mediaService";
 import { RequestedDistributionItem } from "@/services/calculationService";
 import { getCachedProducts } from "@/services/inventoryService";
 import { applyToNoteDetail, applyToNotes, localItemId, notIncluded, Snapshot } from "@/services/pendingOperations";
@@ -271,7 +272,7 @@ function snapshotItems(
 export async function createDistributionNote(input: {
   storeId: string;
   noteType: NoteType;
-  localPhotoUri?: string;
+  localPhoto?: CompressedPhoto;
   items: readonly RequestedDistributionItem[];
   salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
@@ -285,12 +286,18 @@ export async function createDistributionNote(input: {
       p_note_id: noteId,
       p_store_id: input.storeId,
       p_note_type: input.noteType,
-      p_photo_path: input.localPhotoUri ? photoPath : null,
+      p_photo_path: input.localPhoto ? photoPath : null,
       p_items: input.items.map((item) => ({ product_id: item.productId, qty: item.qty })),
     },
     context: { noteType: input.noteType, items: snapshotItems(noteId, input.noteType, input.items) },
-    localPhoto: input.localPhotoUri
-      ? { id: noteId, localUri: input.localPhotoUri, folder: "notes", remotePath: photoPath }
+    localPhoto: input.localPhoto
+      ? {
+          id: noteId,
+          localUri: input.localPhoto.uri,
+          base64: input.localPhoto.base64,
+          folder: "notes",
+          remotePath: photoPath,
+        }
       : undefined,
   });
   return { id: noteId, queued };
@@ -424,7 +431,7 @@ export async function recordConsignmentPayment(input: {
   noteId: string;
   noteItemId: string;
   qtyPaid: number;
-  localPhotoUri?: string;
+  localPhoto?: CompressedPhoto;
   salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const paymentId = Crypto.randomUUID();
@@ -438,11 +445,17 @@ export async function recordConsignmentPayment(input: {
       p_note_id: input.noteId,
       p_note_item_id: input.noteItemId,
       p_qty_paid: input.qtyPaid,
-      p_photo_path: input.localPhotoUri ? photoPath : null,
+      p_photo_path: input.localPhoto ? photoPath : null,
     },
     context: itemContext(input.noteId, input.noteItemId),
-    localPhoto: input.localPhotoUri
-      ? { id: paymentId, localUri: input.localPhotoUri, folder: "payments", remotePath: photoPath }
+    localPhoto: input.localPhoto
+      ? {
+          id: paymentId,
+          localUri: input.localPhoto.uri,
+          base64: input.localPhoto.base64,
+          folder: "payments",
+          remotePath: photoPath,
+        }
       : undefined,
   });
   return { id: paymentId, queued };
@@ -474,7 +487,7 @@ export async function recordReturn(input: {
   noteItemId: string;
   qty: number;
   reason: string;
-  localPhotoUri?: string;
+  localPhoto?: CompressedPhoto;
   salesId: string;
 }): Promise<{ id: string; queued: boolean }> {
   const returnId = Crypto.randomUUID();
@@ -489,11 +502,17 @@ export async function recordReturn(input: {
       p_note_item_id: input.noteItemId,
       p_qty: input.qty,
       p_reason: input.reason,
-      p_photo_path: input.localPhotoUri ? photoPath : null,
+      p_photo_path: input.localPhoto ? photoPath : null,
     },
     context: itemContext(input.noteId, input.noteItemId),
-    localPhoto: input.localPhotoUri
-      ? { id: returnId, localUri: input.localPhotoUri, folder: "returns", remotePath: photoPath }
+    localPhoto: input.localPhoto
+      ? {
+          id: returnId,
+          localUri: input.localPhoto.uri,
+          base64: input.localPhoto.base64,
+          folder: "returns",
+          remotePath: photoPath,
+        }
       : undefined,
   });
   invalidateNoteCache(input.noteId);

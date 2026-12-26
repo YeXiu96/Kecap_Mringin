@@ -130,11 +130,6 @@ export default function NotesListScreen() {
       <BlueHeader
         title="Daftar Nota"
         subtitle={`${filteredNotes.length} nota tercatat`}
-        actions={
-          !isOwner
-            ? [{ icon: "plus", label: "Buat Nota", onPress: () => router.push("/notes/create") }]
-            : []
-        }
       />
       <SheetBody>
         <FlatList

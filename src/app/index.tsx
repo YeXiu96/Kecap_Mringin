@@ -514,7 +514,6 @@ export default function DashboardScreen() {
         title={`Halo, ${profile?.fullName ?? "Sales"}`}
         subtitle="Sales Lapangan • Nota Sales Mringin"
         actions={[
-          { icon: "inventory", label: "Pickup Barang", onPress: () => router.push("/sales/pickup") },
           { icon: "settings", label: "Pengaturan", onPress: () => router.push("/settings") },
         ]}
       />

@@ -15,7 +15,7 @@ import { BlueHeader, FormSheetModal, ScreenFrame, SheetBody } from "@/components
 import { FontFamily, formatRupiah, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { fetchProducts, fetchSalesInventory, fetchStores } from "@/services/inventoryService";
-import { pickCompressedPhoto } from "@/services/mediaService";
+import { type CompressedPhoto, pickCompressedPhoto } from "@/services/mediaService";
 import { createDistributionNote } from "@/services/noteService";
 import { NoteType, Product, SalesInventory, Store } from "@/types/domain";
 
@@ -41,7 +41,7 @@ export default function CreateDistributionNoteScreen() {
   const [storePickerOpen, setStorePickerOpen] = useState(false);
   const [noteType, setNoteType] = useState<NoteType>("CONSIGNMENT");
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<CompressedPhoto | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -102,8 +102,8 @@ export default function CreateDistributionNoteScreen() {
 
   const handlePhoto = async (useCamera: boolean) => {
     try {
-      const uri = await pickCompressedPhoto(useCamera);
-      if (uri) setPhotoUri(uri);
+      const picked = await pickCompressedPhoto(useCamera);
+      if (picked) setPhoto(picked);
     } catch (err: any) {
       showMsg("Foto Nota", err?.message || "Gagal mengambil foto.");
     }
@@ -125,7 +125,7 @@ export default function CreateDistributionNoteScreen() {
       const res = await createDistributionNote({
         storeId: selectedStoreId,
         noteType,
-        localPhotoUri: photoUri ?? undefined,
+        localPhoto: photo ?? undefined,
         items: selectedItems.map((it) => ({ productId: it.product.id, qty: it.qty })),
         salesId: profile.id,
       });
@@ -271,8 +271,8 @@ export default function CreateDistributionNoteScreen() {
                 <Text style={s.photoBtnText}>Galeri</Text>
               </Pressable>
             </View>
-            {photoUri ? (
-              <Image source={{ uri: photoUri }} style={s.photoPreview} contentFit="cover" />
+            {photo ? (
+              <Image source={{ uri: photo.uri }} style={s.photoPreview} contentFit="cover" />
             ) : null}
           </View>
 

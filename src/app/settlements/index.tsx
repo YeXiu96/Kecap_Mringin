@@ -267,6 +267,7 @@ export default function SettlementsScreen() {
           contentContainerStyle={s.listContent}
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.primary]} />}
           ListHeaderComponent={
             isOwner ? (
@@ -403,6 +404,15 @@ export default function SettlementsScreen() {
                       {expectedSummary.expectedGoodStock} botol
                     </Text>
                   </View>
+
+                  <Text style={s.label}>Catatan (Opsional)</Text>
+                  <TextInput
+                    style={s.input}
+                    value={noteInput}
+                    onChangeText={setNoteInput}
+                    placeholder="Keterangan tambahan jika ada selisih"
+                    placeholderTextColor={C.muted}
+                  />
 
                   <Pressable
                     onPress={() => void handleSubmitSettlement()}

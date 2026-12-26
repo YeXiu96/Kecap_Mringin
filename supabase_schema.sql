@@ -168,6 +168,8 @@ create table if not exists public.stores (
   name text not null,
   address text not null default '',
   phone text not null default '',
+  maps_url text,
+  photo_path text,
   created_by uuid references public.profiles(id),
   created_at timestamptz not null default now()
 );
@@ -185,10 +187,11 @@ create policy "stores_insert_active_users"
   with check (public.is_active_user() and created_by = auth.uid());
 
 drop policy if exists "stores_update_owner" on public.stores;
-create policy "stores_update_owner"
+drop policy if exists "stores_update_active_users" on public.stores;
+create policy "stores_update_active_users"
   on public.stores for update
-  using (public.is_owner())
-  with check (public.is_owner());
+  using (public.is_active_user())
+  with check (public.is_active_user());
 
 create table if not exists public.sales_inventory (
   sales_id uuid not null references public.profiles(id),

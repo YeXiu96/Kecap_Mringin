@@ -1,7 +1,7 @@
 import * as SQLite from "expo-sqlite";
 import type { OperationContext } from "@/types/sync";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 /** "sent" disimpan sementara, karena salinan data server di HP mungkin belum memuatnya. */
 export type QueueState = "pending" | "failed" | "sent";
@@ -39,6 +39,7 @@ export interface MediaQueueRecord {
   id: string;
   owner: string;
   localUri: string;
+  base64?: string;
   folder: "notes" | "payments" | "returns";
   remotePath: string;
   state: MediaQueueState;
@@ -92,6 +93,13 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       // Format salinan data berubah; isinya diambil ulang dari server.
       await db.execAsync("DELETE FROM kv_cache;");
       await db.execAsync("PRAGMA user_version = 2;");
+    });
+  }
+
+  if (currentVersion < 3) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync("ALTER TABLE media_queue ADD COLUMN base64 TEXT;");
+      await db.execAsync("PRAGMA user_version = 3;");
     });
   }
 }
@@ -159,8 +167,8 @@ export function enqueueOperation(
     const now = new Date().toISOString();
     if (media) {
       await db.runAsync(
-        "INSERT OR REPLACE INTO media_queue (id, owner, local_uri, folder, remote_path, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-        [media.id, owner, media.localUri, media.folder, media.remotePath, now]
+        "INSERT OR REPLACE INTO media_queue (id, owner, local_uri, base64, folder, remote_path, state, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+        [media.id, owner, media.localUri, media.base64 ?? null, media.folder, media.remotePath, now]
       );
     }
     await db.runAsync(
@@ -246,6 +254,7 @@ export async function readPendingMedia(owner: string): Promise<MediaQueueRecord[
     id: string;
     owner: string;
     local_uri: string;
+    base64: string | null;
     folder: MediaQueueRecord["folder"];
     remote_path: string;
     state: MediaQueueState;
@@ -256,6 +265,7 @@ export async function readPendingMedia(owner: string): Promise<MediaQueueRecord[
     id: r.id,
     owner: r.owner,
     localUri: r.local_uri,
+    base64: r.base64 ?? undefined,
     folder: r.folder,
     remotePath: r.remote_path,
     state: r.state,

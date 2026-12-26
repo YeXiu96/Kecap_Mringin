@@ -510,6 +510,8 @@ export async function fetchStores(options?: { force?: boolean }): Promise<Store[
         name: row.name,
         address: row.address,
         phone: row.phone,
+        mapsUrl: row.maps_url ?? undefined,
+        photoPath: row.photo_path ?? undefined,
         createdBy: row.created_by,
         createdAt: row.created_at,
       }));
@@ -530,6 +532,7 @@ export async function createStore(input: {
   name: string;
   address: string;
   phone: string;
+  mapsUrl?: string;
   createdBy: string;
 }): Promise<Store> {
   const { data, error } = await supabase
@@ -538,6 +541,7 @@ export async function createStore(input: {
       name: input.name.trim(),
       address: input.address.trim(),
       phone: input.phone.trim(),
+      maps_url: input.mapsUrl?.trim() || null,
       created_by: input.createdBy,
     })
     .select("*")
@@ -550,6 +554,8 @@ export async function createStore(input: {
     name: data.name,
     address: data.address,
     phone: data.phone,
+    mapsUrl: data.maps_url ?? undefined,
+    photoPath: data.photo_path ?? undefined,
     createdBy: data.created_by,
     createdAt: data.created_at,
   };
@@ -560,16 +566,35 @@ export async function updateStore(input: {
   name: string;
   address: string;
   phone: string;
+  mapsUrl?: string;
 }): Promise<void> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("stores")
     .update({
       name: input.name.trim(),
       address: input.address.trim(),
       phone: input.phone.trim(),
+      maps_url: input.mapsUrl?.trim() || null,
     })
-    .eq("id", input.id);
+    .eq("id", input.id)
+    .select("id");
   if (error) throw new Error(error.message);
+  if (!data || data.length === 0) {
+    throw new Error("Perubahan toko ditolak oleh izin database (RLS). Pastikan policy stores_update_active_users sudah dijalankan.");
+  }
+  await fetchStores({ force: true });
+}
+
+export async function updateStorePhoto(id: string, photoPath: string): Promise<void> {
+  const { data, error } = await supabase
+    .from("stores")
+    .update({ photo_path: photoPath })
+    .eq("id", id)
+    .select("id");
+  if (error) throw new Error(error.message);
+  if (!data || data.length === 0) {
+    throw new Error("Foto toko ditolak oleh izin database (RLS). Pastikan policy stores_update_active_users sudah dijalankan.");
+  }
   await fetchStores({ force: true });
 }
 

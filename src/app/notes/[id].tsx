@@ -6,9 +6,9 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
+import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { Image } from "expo-image";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
@@ -21,7 +21,7 @@ import {
   canAddNotePayment,
   canCancelNote,
 } from "@/services/domainRules";
-import { getSignedPhotoUrl, pickCompressedPhoto } from "@/services/mediaService";
+import { type CompressedPhoto, getSignedPhotoUrl, pickCompressedPhoto } from "@/services/mediaService";
 import {
   fetchNoteDetail,
   getCachedNoteDetail,
@@ -29,7 +29,6 @@ import {
   recordConsignmentPayment,
   recordReturn,
   subscribeNotes,
-  updateNoteStatusAndType,
   withdrawConsignmentStock,
 } from "@/services/noteService";
 import { isLocalItem } from "@/services/pendingOperations";
@@ -44,7 +43,9 @@ function showMsg(title: string, msg: string) {
   else Alert.alert(title, msg);
 }
 
-type ModalKind = "payment" | "withdraw" | "return" | "cancel" | "editStatus" | null;
+type ModalKind = "payment" | "withdraw" | "return" | "cancel" | null;
+
+const RETURN_REASONS = ["Cacat", "Pecah", "Kedaluwarsa"] as const;
 
 export default function NoteDetailScreen() {
   const { profile } = useAuth();
@@ -56,8 +57,9 @@ export default function NoteDetailScreen() {
   const [targetItem, setTargetItem] = useState<NoteItem | null>(null);
 
   const [qtyInput, setQtyInput] = useState("1");
+  const [withdrawInput, setWithdrawInput] = useState("0");
   const [reasonInput, setReasonInput] = useState("");
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<CompressedPhoto | null>(null);
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -101,16 +103,18 @@ export default function NoteDetailScreen() {
 
   const openModal = (kind: ModalKind, item?: NoteItem) => {
     setModalKind(kind);
-    setTargetItem(item ?? detail?.items[0] ?? null);
-    setQtyInput("1");
-    setReasonInput("");
-    setPhotoUri(null);
+    const chosen = item ?? detail?.items[0] ?? null;
+    setTargetItem(chosen);
+    setQtyInput(kind === "payment" ? "0" : "1");
+    setWithdrawInput("0");
+    setReasonInput(kind === "return" ? "Cacat" : "");
+    setPhoto(null);
   };
 
   const handlePickPhoto = async (useCamera: boolean) => {
     try {
-      const uri = await pickCompressedPhoto(useCamera);
-      if (uri) setPhotoUri(uri);
+      const picked = await pickCompressedPhoto(useCamera);
+      if (picked) setPhoto(picked);
     } catch (err: any) {
       showMsg("Foto", err?.message || "Gagal mengambil foto.");
     }
@@ -132,35 +136,55 @@ export default function NoteDetailScreen() {
         return;
       }
 
-      if (modalKind === "editStatus") {
+      if (!targetItem) return;
+
+      if (modalKind === "payment") {
+        const soldQty = Math.max(0, Number(qtyInput) || 0);
+        const withdrawQty = Math.max(0, Number(withdrawInput) || 0);
+        if (soldQty <= 0 && withdrawQty <= 0) {
+          showMsg("Validasi", "Isi jumlah botol laku atau botol ditarik minimal 1.");
+          return;
+        }
+        let anyQueued = false;
+        if (soldQty > 0) {
+          const res = await recordConsignmentPayment({
+            noteId: detail.note.id,
+            noteItemId: targetItem.id,
+            qtyPaid: soldQty,
+            localPhoto: photo ?? undefined,
+            salesId: profile.id,
+          });
+          anyQueued = anyQueued || res.queued;
+        }
+        if (withdrawQty > 0) {
+          const resW = await withdrawConsignmentStock({
+            noteId: detail.note.id,
+            noteItemId: targetItem.id,
+            qty: withdrawQty,
+            salesId: profile.id,
+          });
+          anyQueued = anyQueued || resW.queued;
+        }
         setModalKind(null);
+        await loadDetail(true);
+        showMsg(
+          anyQueued ? "Tersimpan di HP" : "Penjualan Tercatat",
+          anyQueued
+            ? "Catatan tersimpan di HP dan akan dikirim otomatis saat ada sinyal."
+            : soldQty > 0
+              ? "Pembayaran berhasil dicatat. Nota otomatis berubah menjadi Nota Putih."
+              : "Penarikan sisa titipan berhasil dicatat."
+        );
         return;
       }
 
-      if (!targetItem) return;
       const qty = Number(qtyInput);
       if (!qty || qty <= 0) {
         showMsg("Validasi", "Jumlah botol harus lebih dari 0.");
         return;
       }
 
-      if (modalKind === "payment") {
-        const res = await recordConsignmentPayment({
-          noteId: detail.note.id,
-          noteItemId: targetItem.id,
-          qtyPaid: qty,
-          localPhotoUri: photoUri ?? undefined,
-          salesId: profile.id,
-        });
-        setModalKind(null);
-        await loadDetail();
-        showMsg(
-          res.queued ? "Tersimpan di HP" : "Penjualan Tercatat",
-          res.queued
-            ? "Pembayaran sudah dihitung di nota dan akan dikirim otomatis saat ada sinyal. Tidak perlu input ulang."
-            : "Pembayaran berhasil dicatat. Nota berubah Putih dengan pembaruan sisa."
-        );
-      } else if (modalKind === "withdraw") {
+      if (modalKind === "withdraw") {
         const res = await withdrawConsignmentStock({
           noteId: detail.note.id,
           noteItemId: targetItem.id,
@@ -168,7 +192,7 @@ export default function NoteDetailScreen() {
           salesId: profile.id,
         });
         setModalKind(null);
-        await loadDetail();
+        await loadDetail(true);
         showMsg(res.queued ? "Tersimpan di HP" : "Berhasil", `${qty} botol ditarik ke stok layak sales.`);
       } else if (modalKind === "return") {
         if (!reasonInput.trim()) {
@@ -180,11 +204,11 @@ export default function NoteDetailScreen() {
           noteItemId: targetItem.id,
           qty,
           reason: reasonInput.trim(),
-          localPhotoUri: photoUri ?? undefined,
+          localPhoto: photo ?? undefined,
           salesId: profile.id,
         });
         setModalKind(null);
-        await loadDetail();
+        await loadDetail(true);
         showMsg(res.queued ? "Tersimpan di HP" : "Retur Tercatat", "Retur barang cacat berhasil disimpan.");
       }
     } catch (err: any) {
@@ -226,32 +250,6 @@ export default function NoteDetailScreen() {
   const canPay = canAddNotePayment(profile, note) && totalRemaining > 0;
   const hasPaymentsOrSettlement = payments.length > 0;
   const canCancel = !note.syncState && canCancelNote(profile, note, hasPaymentsOrSettlement);
-  const canEditNote =
-    Boolean(profile?.isActive) &&
-    (profile?.role === "owner" || profile?.id === note.creatorSalesId);
-
-  const handleChangeStatus = async (
-    nextType: "CONSIGNMENT" | "UPFRONT",
-    nextColor: "RED" | "WHITE",
-    nextLifecycle: "ACTIVE" | "COMPLETED"
-  ) => {
-    setBusy(true);
-    try {
-      await updateNoteStatusAndType({
-        noteId: note.id,
-        noteType: nextType,
-        colorStatus: nextColor,
-        lifecycleStatus: nextLifecycle,
-      });
-      setModalKind(null);
-      await loadDetail(true);
-      showMsg("Berhasil", `Status nota diubah menjadi ${nextColor === "RED" ? "Nota Merah" : "Nota Putih"}.`);
-    } catch (err: any) {
-      showMsg("Gagal Mengubah Nota", err?.message || "Terjadi kesalahan.");
-    } finally {
-      setBusy(false);
-    }
-  };
   const isUnsentNote = items.some(isLocalItem);
 
   const handleDiscardFailed = async () => {
@@ -306,7 +304,7 @@ export default function NoteDetailScreen() {
                   {formatRupiah(isRed ? totalRemValue : totalPaidValue)}
                 </Text>
                 <Text style={s.heroSub}>
-                  {totalInitial} botol • {totalPaid} laku • {totalRemaining} sisa
+                  {totalInitial} botol • {totalPaid} laku • {totalRemaining} {isRed ? "sisa" : "sisa di toko"}
                 </Text>
               </View>
               <View style={s.heroBottleTile}>
@@ -358,32 +356,49 @@ export default function NoteDetailScreen() {
 
             <View style={s.statTile}>
               <View style={s.rowBetween}>
-                <View style={[s.smallIcon, { backgroundColor: C.errorBg }]}>
-                  <AppIcon name="history" size={16} color={C.error} />
+                <View style={[s.smallIcon, { backgroundColor: isRed ? C.errorBg : C.warningBg }]}>
+                  <AppIcon name={isRed ? "history" : "inventory"} size={16} color={isRed ? C.error : C.onWarning} />
                 </View>
-                <Text style={[s.tileBadge, { color: C.error }]}>Sisa</Text>
+                <Text style={[s.tileBadge, { color: isRed ? C.error : C.onSurface }]}>
+                  {isRed ? "Sisa" : "Titipan"}
+                </Text>
               </View>
-              <Text style={[s.tileBigNum, totalRemaining > 0 && { color: C.error }]}>
+              <Text style={[s.tileBigNum, isRed && totalRemaining > 0 && { color: C.error }]}>
                 {totalRemaining} botol
               </Text>
-              <Text style={s.meta}>Sisa di Toko</Text>
+              <Text style={s.meta}>{isRed ? "Botol Merah" : "Sisa di Toko"}</Text>
             </View>
           </View>
 
           {/* Kartu Foto Nota Fisik */}
-          {note.photoPath && signedUrls[note.photoPath] ? (
+          {note.photoPath ? (
             <Pressable
-              onPress={() => setPreviewPhotoUrl(signedUrls[note.photoPath!])}
+              disabled={!signedUrls[note.photoPath]}
+              onPress={() => {
+                if (signedUrls[note.photoPath!]) setPreviewPhotoUrl(signedUrls[note.photoPath!]);
+              }}
               style={s.photoCard}
             >
-              <Image source={{ uri: signedUrls[note.photoPath] }} style={s.photoThumb} contentFit="cover" />
+              {signedUrls[note.photoPath] ? (
+                <Image source={{ uri: signedUrls[note.photoPath] }} style={s.photoThumb} contentFit="cover" />
+              ) : (
+                <View style={[s.photoThumb, { justifyContent: "center", alignItems: "center" }]}>
+                  <AppIcon name="photo" size={20} color={C.muted} />
+                </View>
+              )}
               <View style={{ flex: 1 }}>
                 <Text style={s.itemName}>Foto nota fisik tersimpan</Text>
-                <Text style={s.meta}>Ketuk untuk memperbesar</Text>
+                <Text style={s.meta}>
+                  {signedUrls[note.photoPath]
+                    ? "Ketuk untuk memperbesar"
+                    : "Foto belum tersedia di server / menunggu sinkronisasi"}
+                </Text>
               </View>
-              <View style={[s.smallIcon, { backgroundColor: C.primaryContainer }]}>
-                <AppIcon name="eye" size={16} color={C.primary} />
-              </View>
+              {signedUrls[note.photoPath] ? (
+                <View style={[s.smallIcon, { backgroundColor: C.primaryContainer }]}>
+                  <AppIcon name="eye" size={16} color={C.primary} />
+                </View>
+              ) : null}
             </Pressable>
           ) : null}
 
@@ -398,34 +413,7 @@ export default function NoteDetailScreen() {
 
             {items.map((item) => {
               const rem = calculateRemainingConsignment(item);
-              const canEditNote =
-    Boolean(profile?.isActive) &&
-    (profile?.role === "owner" || profile?.id === note.creatorSalesId);
-
-  const handleChangeStatus = async (
-    nextType: "CONSIGNMENT" | "UPFRONT",
-    nextColor: "RED" | "WHITE",
-    nextLifecycle: "ACTIVE" | "COMPLETED"
-  ) => {
-    setBusy(true);
-    try {
-      await updateNoteStatusAndType({
-        noteId: note.id,
-        noteType: nextType,
-        colorStatus: nextColor,
-        lifecycleStatus: nextLifecycle,
-      });
-      setModalKind(null);
-      await loadDetail(true);
-      showMsg("Berhasil", `Status nota diubah menjadi ${nextColor === "RED" ? "Nota Merah" : "Nota Putih"}.`);
-    } catch (err: any) {
-      showMsg("Gagal Mengubah Nota", err?.message || "Terjadi kesalahan.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
+              return (
                 <View key={item.id} style={s.itemBox}>
                   <View style={s.rowBetween}>
                     <Text style={s.itemName}>{item.productNameSnapshot}</Text>
@@ -437,24 +425,6 @@ export default function NoteDetailScreen() {
                       <Text style={{ color: C.error, fontFamily: FontFamily.bodyBold }}> • Sisa: {rem}</Text>
                     ) : null}
                   </Text>
-
-                  {!isCancelled && !isUnsentNote && (
-                    <View style={s.itemActions}>
-                      {canPay && rem > 0 && (
-                        <Pressable onPress={() => openModal("payment", item)} style={s.actPrimary}>
-                          <Text style={s.actPrimaryText}>Catat Penjualan</Text>
-                        </Pressable>
-                      )}
-                      {canPay && rem > 0 && (
-                        <Pressable onPress={() => openModal("withdraw", item)} style={s.actSecondary}>
-                          <Text style={s.actSecondaryText}>Tarik Sisa</Text>
-                        </Pressable>
-                      )}
-                      <Pressable onPress={() => openModal("return", item)} style={s.actDanger}>
-                        <Text style={s.actDangerText}>Retur Barang</Text>
-                      </Pressable>
-                    </View>
-                  )}
                 </View>
               );
             })}
@@ -533,21 +503,60 @@ export default function NoteDetailScreen() {
             </View>
           )}
 
-          {canEditNote && !isUnsentNote && (
-            <Pressable onPress={() => openModal("editStatus")} style={s.actSecondary}>
-              <Text style={s.actSecondaryText}>Ubah Status / Jadikan Merah</Text>
-            </Pressable>
-          )}
+          {/* Tombol Aksi Sesuai Jenis Nota (Merah vs Putih) */}
+          {!isCancelled && !isUnsentNote && (
+            <View style={{ gap: 10 }}>
+              {isRed ? (
+                <>
+                  {canPay && totalRemaining > 0 && (
+                    <Pressable onPress={() => openModal("payment")} style={s.mainBlueBtn}>
+                      <Text style={s.mainBlueBtnText}>Catat Penjualan</Text>
+                    </Pressable>
+                  )}
+                  <Pressable onPress={() => openModal("return")} style={s.mainOutlineBtn}>
+                    <Text style={s.mainOutlineBtnText}>Retur Barang</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  {canPay && totalRemaining > 0 && (
+                    <>
+                      <Pressable onPress={() => openModal("withdraw")} style={s.mainBlueBtn}>
+                        <Text style={s.mainBlueBtnText}>
+                          Tarik / Retur Sisa ({totalRemaining} Botol)
+                        </Text>
+                      </Pressable>
+                      <Pressable onPress={() => openModal("payment")} style={s.mainOutlineBtn}>
+                        <Text style={s.mainOutlineBtnText}>Catat Penjualan Lanjutan</Text>
+                      </Pressable>
+                    </>
+                  )}
+                  <Pressable
+                    onPress={() => router.push({ pathname: "/notes/create", params: { storeId: note.storeId } })}
+                    style={s.mainOutlineBtn}
+                  >
+                    <Text style={s.mainOutlineBtnText}>Distribusi Stok Baru</Text>
+                  </Pressable>
+                </>
+              )}
 
-          {canCancel ? (
-            <Pressable onPress={() => openModal("cancel")} style={s.cancelNoteBtn}>
-              <Text style={s.cancelNoteText}>Batalkan Nota</Text>
-            </Pressable>
-          ) : !isCancelled && hasPaymentsOrSettlement ? (
-            <Text style={s.lockedNoteHint}>
-              Nota tidak dapat dibatalkan oleh sales karena sudah ada pembayaran.
-            </Text>
-          ) : null}
+              {canCancel ? (
+                <Pressable onPress={() => openModal("cancel")} style={s.cancelNoteBtn}>
+                  <Text style={s.cancelNoteText}>Batalkan Nota</Text>
+                </Pressable>
+              ) : hasPaymentsOrSettlement ? (
+                <View style={s.disabledCancelBtn}>
+                  <Text style={s.disabledCancelText}>Batalkan Nota</Text>
+                </View>
+              ) : null}
+
+              {hasPaymentsOrSettlement && (
+                <Text style={s.lockedNoteHint}>
+                  Nota tidak dapat dibatalkan karena sudah ada pembayaran.
+                </Text>
+              )}
+            </View>
+          )}
         </ScrollView>
       </SheetBody>
 
@@ -555,43 +564,103 @@ export default function NoteDetailScreen() {
         <View style={s.modalCard}>
           <Text style={s.modalTitle}>
             {modalKind === "payment"
-              ? "Catat Penjualan Titip Jual"
+              ? "Catat Penjualan"
               : modalKind === "withdraw"
                 ? "Tarik Sisa Titipan"
                 : modalKind === "return"
-                  ? "Catat Retur Barang Cacat"
-                  : modalKind === "editStatus"
-                    ? "Ubah Status / Warna Nota"
-                    : "Batalkan Nota"}
+                  ? "Retur Barang"
+                  : "Batalkan Nota"}
           </Text>
 
-          {modalKind === "editStatus" && (
-            <View style={{ gap: 10 }}>
-              <Text style={s.meta}>Pilih jenis nota yang diinginkan:</Text>
-              <Pressable
-                disabled={busy}
-                onPress={() => void handleChangeStatus("CONSIGNMENT", "RED", "ACTIVE")}
-                style={[s.actDanger, { paddingVertical: 13 }]}
-              >
-                <Text style={s.actDangerText}>Nota Merah (Titip Jual)</Text>
-              </Pressable>
-              <Pressable
-                disabled={busy}
-                onPress={() => void handleChangeStatus(note.noteType, "WHITE", "COMPLETED")}
-                style={[s.actPrimary, { paddingVertical: 13 }]}
-              >
-                <Text style={s.actPrimaryText}>Nota Putih (Lunas / Sudah Dibayar)</Text>
-              </Pressable>
-            </View>
-          )}
+          {modalKind === "payment" && targetItem && (() => {
+            const remainingItem = calculateRemainingConsignment(targetItem);
+            const soldQty = Math.max(0, Number(qtyInput) || 0);
+            const withdrawQty = Math.max(0, Number(withdrawInput) || 0);
+            const billAmount = soldQty * targetItem.storePriceSnapshot;
+            const remainingAfter = Math.max(0, remainingItem - soldQty - withdrawQty);
+            return (
+              <View style={{ gap: 10 }}>
+                <View style={s.itemBox}>
+                  <View style={s.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.itemName}>{targetItem.productNameSnapshot}</Text>
+                      <Text style={s.meta}>
+                        {formatRupiah(targetItem.storePriceSnapshot)}/btl • Sisa {remainingItem} btl
+                      </Text>
+                    </View>
+                  </View>
+                </View>
 
-          {modalKind !== "cancel" && modalKind !== "editStatus" && targetItem && (
+                <Text style={s.label}>Botol Laku</Text>
+                <View style={s.stepperRow}>
+                  <Pressable
+                    onPress={() => setQtyInput(String(Math.max(0, soldQty - 1)))}
+                    style={s.stepBtn}
+                  >
+                    <Text style={s.stepSign}>−</Text>
+                  </Pressable>
+                  <BottomSheetTextInput
+                    style={s.stepInput}
+                    value={qtyInput}
+                    onChangeText={setQtyInput}
+                    keyboardType="numeric"
+                    textAlign="center"
+                  />
+                  <Pressable
+                    onPress={() => setQtyInput(String(Math.min(remainingItem - withdrawQty, soldQty + 1)))}
+                    style={s.stepBtn}
+                  >
+                    <Text style={s.stepSign}>+</Text>
+                  </Pressable>
+                </View>
+
+                <Text style={s.label}>Botol Ditarik</Text>
+                <View style={s.stepperRow}>
+                  <Pressable
+                    onPress={() => setWithdrawInput(String(Math.max(0, withdrawQty - 1)))}
+                    style={s.stepBtn}
+                  >
+                    <Text style={s.stepSign}>−</Text>
+                  </Pressable>
+                  <BottomSheetTextInput
+                    style={s.stepInput}
+                    value={withdrawInput}
+                    onChangeText={setWithdrawInput}
+                    keyboardType="numeric"
+                    textAlign="center"
+                  />
+                  <Pressable
+                    onPress={() => setWithdrawInput(String(Math.min(remainingItem - soldQty, withdrawQty + 1)))}
+                    style={s.stepBtn}
+                  >
+                    <Text style={s.stepSign}>+</Text>
+                  </Pressable>
+                </View>
+
+                <View style={s.itemBox}>
+                  <View style={s.rowBetween}>
+                    <Text style={s.label}>Uang Dibayar Toko</Text>
+                    <Text style={[s.tileBadge, { color: C.success }]}>Lunas</Text>
+                  </View>
+                  <Text style={s.itemName}>{formatRupiah(billAmount)}</Text>
+                </View>
+
+                <View style={s.heroBlueCard}>
+                  <Text style={s.heroLabel}>Toko Bayar</Text>
+                  <Text style={s.heroValue}>{formatRupiah(billAmount)}</Text>
+                  <Text style={s.heroSub}>Sisa di toko: {remainingAfter} botol</Text>
+                </View>
+              </View>
+            );
+          })()}
+
+          {modalKind === "withdraw" && targetItem && (
             <>
               <Text style={s.meta}>
                 Produk: {targetItem.productNameSnapshot} (sisa {calculateRemainingConsignment(targetItem)} btl)
               </Text>
-              <Text style={s.label}>Jumlah Botol</Text>
-              <TextInput
+              <Text style={s.label}>Jumlah Botol Ditarik</Text>
+              <BottomSheetTextInput
                 style={s.input}
                 value={qtyInput}
                 onChangeText={setQtyInput}
@@ -600,14 +669,74 @@ export default function NoteDetailScreen() {
             </>
           )}
 
-          {(modalKind === "return" || modalKind === "cancel") && (
+          {modalKind === "return" && targetItem && (() => {
+            const qty = Math.max(0, Number(qtyInput) || 0);
+            return (
+              <View style={{ gap: 10 }}>
+                <Text style={s.meta}>
+                  Produk: {targetItem.productNameSnapshot} (sisa {calculateRemainingConsignment(targetItem)} btl)
+                </Text>
+                <Text style={s.label}>Jumlah Barang Retur (botol)</Text>
+                <View style={s.stepperRow}>
+                  <Pressable
+                    onPress={() => setQtyInput(String(Math.max(1, qty - 1)))}
+                    style={s.stepBtn}
+                  >
+                    <Text style={s.stepSign}>−</Text>
+                  </Pressable>
+                  <BottomSheetTextInput
+                    style={s.stepInput}
+                    value={qtyInput}
+                    onChangeText={setQtyInput}
+                    keyboardType="numeric"
+                    textAlign="center"
+                  />
+                  <Pressable
+                    onPress={() => setQtyInput(String(qty + 1))}
+                    style={s.stepBtn}
+                  >
+                    <Text style={s.stepSign}>+</Text>
+                  </Pressable>
+                </View>
+
+                <Text style={s.label}>Alasan Retur</Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {RETURN_REASONS.map((r) => {
+                    const active = reasonInput === r;
+                    return (
+                      <Pressable
+                        key={r}
+                        onPress={() => setReasonInput(r)}
+                        style={[s.reasonChip, active && s.reasonChipActive]}
+                      >
+                        <Text style={[s.reasonChipText, active && s.reasonChipTextActive]}>{r}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <BottomSheetTextInput
+                  style={s.input}
+                  value={reasonInput}
+                  onChangeText={setReasonInput}
+                  placeholder="Atau tulis alasan lain..."
+                />
+                {note.noteType === "UPFRONT" && (
+                  <View style={s.itemBox}>
+                    <Text style={s.meta}>Jumlah Botol Pengganti (stok layak sales): {qty} botol</Text>
+                  </View>
+                )}
+              </View>
+            );
+          })()}
+
+          {modalKind === "cancel" && (
             <>
               <Text style={s.label}>Alasan (Wajib)</Text>
-              <TextInput
+              <BottomSheetTextInput
                 style={s.input}
                 value={reasonInput}
                 onChangeText={setReasonInput}
-                placeholder={modalKind === "return" ? "Botol pecah / kedaluwarsa" : "Alasan pembatalan nota"}
+                placeholder="Alasan pembatalan nota"
               />
             </>
           )}
@@ -627,7 +756,7 @@ export default function NoteDetailScreen() {
                   <Text style={s.photoBtnText}>Galeri</Text>
                 </Pressable>
               </View>
-              {photoUri ? <Image source={{ uri: photoUri }} style={s.preview} contentFit="cover" /> : null}
+              {photo ? <Image source={{ uri: photo.uri }} style={s.preview} contentFit="cover" /> : null}
             </View>
           )}
 
@@ -977,5 +1106,93 @@ const s = StyleSheet.create({
   btnPrimaryText: {
     color: C.onPrimary,
     fontFamily: FontFamily.headingBold,
+  },
+  mainBlueBtn: {
+    backgroundColor: C.primary,
+    borderRadius: 9999,
+    paddingVertical: 15,
+    alignItems: "center",
+  },
+  mainBlueBtnText: {
+    color: C.onPrimary,
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+  },
+  mainOutlineBtn: {
+    backgroundColor: C.card,
+    borderRadius: 9999,
+    paddingVertical: 14,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  mainOutlineBtnText: {
+    color: C.onSurface,
+    fontSize: 14,
+    fontFamily: FontFamily.headingBold,
+  },
+  disabledCancelBtn: {
+    backgroundColor: C.surface,
+    borderRadius: 9999,
+    paddingVertical: 13,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: C.outline,
+    opacity: 0.6,
+  },
+  disabledCancelText: {
+    color: C.muted,
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+  },
+  stepperRow: {
+    backgroundColor: C.surface,
+    borderRadius: 9999,
+    padding: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  stepBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.outline,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  stepSign: {
+    fontSize: 18,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+  },
+  stepInput: {
+    fontSize: 20,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+    minWidth: 64,
+  },
+  reasonChip: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 9999,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+    alignItems: "center",
+  },
+  reasonChipActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  reasonChipText: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  reasonChipTextActive: {
+    color: C.onPrimary,
   },
 });

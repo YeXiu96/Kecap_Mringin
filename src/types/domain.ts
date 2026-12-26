@@ -29,6 +29,8 @@ export interface Store {
   name: string;
   address: string;
   phone: string;
+  mapsUrl?: string;
+  photoPath?: string;
   createdBy: string;
   createdAt: string;
 }

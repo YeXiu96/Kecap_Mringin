@@ -1,12 +1,18 @@
+import { decode } from "base64-arraybuffer";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { supabase } from "@/lib/supabase";
+
+export interface CompressedPhoto {
+  uri: string;
+  base64: string;
+}
 
 const MAX_IMAGE_WIDTH = 1280;
 const JPEG_QUALITY = 0.7;
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
-export async function pickCompressedPhoto(useCamera: boolean): Promise<string | null> {
+export async function pickCompressedPhoto(useCamera: boolean): Promise<CompressedPhoto | null> {
   if (useCamera) {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
@@ -31,33 +37,24 @@ export async function pickCompressedPhoto(useCamera: boolean): Promise<string | 
   const manipulated = await ImageManipulator.manipulateAsync(
     original.uri,
     [{ resize: { width: MAX_IMAGE_WIDTH } }],
-    { compress: JPEG_QUALITY, format: ImageManipulator.SaveFormat.JPEG }
+    { compress: JPEG_QUALITY, format: ImageManipulator.SaveFormat.JPEG, base64: true }
   );
 
-  return manipulated.uri;
-}
-
-/** Berkas yang hilang juga dilaporkan fetch sebagai error jaringan, jadi dibedakan agar tidak dicoba terus. */
-async function readLocalPhoto(localUri: string): Promise<ArrayBuffer | Blob> {
-  try {
-    const response = await fetch(localUri);
-    return typeof response.arrayBuffer === "function" ? await response.arrayBuffer() : await response.blob();
-  } catch {
-    throw Object.assign(new Error("Berkas foto tidak ditemukan di HP."), { status: 410 });
-  }
+  if (!manipulated.base64) return null;
+  return { uri: manipulated.uri, base64: manipulated.base64 };
 }
 
 export async function uploadPhotoToStorage(
-  localUri: string,
-  folder: "notes" | "payments" | "returns",
+  base64: string,
+  folder: "notes" | "payments" | "returns" | "stores",
   recordId: string
 ): Promise<string> {
-  const body = await readLocalPhoto(localUri);
   const path = `${folder}/${recordId}.jpg`;
+  const arrayBuffer = decode(base64);
 
   const { error } = await supabase.storage
     .from("mringin-media")
-    .upload(path, body, { contentType: "image/jpeg", upsert: true });
+    .upload(path, arrayBuffer, { contentType: "image/jpeg", upsert: true });
 
   if (error) {
     const { status } = error as { status?: number };
@@ -65,6 +62,18 @@ export async function uploadPhotoToStorage(
   }
   signedUrlCache.delete(path);
   return path;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Gagal mengonversi foto."));
+    };
+    reader.onerror = () => reject(new Error("Gagal membaca data foto."));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export async function getSignedPhotoUrl(
@@ -76,17 +85,37 @@ export async function getSignedPhotoUrl(
   if (cached && cached.expiresAt > Date.now() + 60_000) {
     return cached.url;
   }
+
   const { data, error } = await supabase.storage
     .from("mringin-media")
     .createSignedUrl(photoPath, expiresInSeconds);
 
-  if (error || !data?.signedUrl) {
-    console.warn("Gagal membuat signed URL foto:", error?.message);
-    return null;
+  if (!error && data?.signedUrl) {
+    signedUrlCache.set(photoPath, {
+      url: data.signedUrl,
+      expiresAt: Date.now() + expiresInSeconds * 1000,
+    });
+    return data.signedUrl;
   }
-  signedUrlCache.set(photoPath, {
-    url: data.signedUrl,
-    expiresAt: Date.now() + expiresInSeconds * 1000,
-  });
-  return data.signedUrl;
+
+  // Fallback: download langsung dengan sesi aktif lalu ubah ke data URL
+  const { data: fileBlob, error: dlError } = await supabase.storage
+    .from("mringin-media")
+    .download(photoPath);
+
+  if (!dlError && fileBlob) {
+    try {
+      const dataUrl = await blobToDataUrl(fileBlob);
+      signedUrlCache.set(photoPath, {
+        url: dataUrl,
+        expiresAt: Date.now() + 300_000,
+      });
+      return dataUrl;
+    } catch {
+      return null;
+    }
+  }
+
+  console.warn("Gagal memuat foto dari storage:", error?.message || dlError?.message);
+  return null;
 }

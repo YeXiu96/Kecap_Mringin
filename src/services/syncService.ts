@@ -107,7 +107,13 @@ export async function loadSnapshot<T>(load: () => Promise<T>): Promise<Snapshot<
 
 export interface SubmitInput extends NewOutboxEntry {
   userId: string;
-  localPhoto?: { id: string; localUri: string; folder: "notes" | "payments" | "returns"; remotePath: string };
+  localPhoto?: {
+    id: string;
+    localUri: string;
+    base64: string;
+    folder: "notes" | "payments" | "returns";
+    remotePath: string;
+  };
 }
 
 /**
@@ -213,7 +219,12 @@ async function runSyncCycle(userId: string): Promise<SyncResult> {
   const pendingMedia = await readPendingMedia(userId);
   for (const media of pendingMedia) {
     try {
-      await withTimeout(uploadPhotoToStorage(media.localUri, media.folder, media.id), UPLOAD_TIMEOUT_MS);
+      if (!media.base64) {
+        console.warn(`Foto ${media.id} tidak memiliki data base64.`);
+        await markMediaState(media.id, "failed");
+        continue;
+      }
+      await withTimeout(uploadPhotoToStorage(media.base64, media.folder, media.id), UPLOAD_TIMEOUT_MS);
       await markMediaState(media.id, "uploaded");
     } catch (err: any) {
       const msg = String(err?.message ?? err ?? "");
