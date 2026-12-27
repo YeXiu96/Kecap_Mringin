@@ -1,0 +1,21 @@
+# Dependensi & cache lokal
+node_modules/
+.expo/
+dist/
+web-build/
+*.tsbuildinfo
+
+# Kunci privat Firebase Admin SDK (hanya diunggah ke EAS Credentials, jangan masuk build)
+*-firebase-adminsdk-*.json
+
+# Folder pengembangan lokal yang tidak dibutuhkan di APK
+wireframes/
+tests/
+.agents/
+.agent/
+.vscode/
+*.pdf
+
+# Native generated folders
+/ios
+/android

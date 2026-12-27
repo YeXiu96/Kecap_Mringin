@@ -33,11 +33,15 @@ yarn-error.*
 # local env files
 .env
 .env*.local
+*-firebase-adminsdk-*.json
 
-# agent skills & local PDF reports
+# agent skills & local PDF/video files (kecuali dokumen wajib UAP/Modul 5)
 .agents/
 .agent/
 *.pdf
+!Dokumentasi_Alur_Logika_Kode_Kecap_Mringin.pdf
+*.mp4
+*.srt
 
 # typescript
 *.tsbuildinfo
