@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
 import {
@@ -9,9 +9,10 @@ import {
   ScreenFrame,
   SheetBody,
 } from "@/components/wireframe-shell";
-import { FontFamily, WireframeTheme } from "@/constants/theme";
+import { WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
 import { getSyncStatus, subscribeSyncStatus, syncAll, SyncStatusSnapshot } from "@/services/syncService";
+import { settingsStyles as s } from "@/styles";
 
 const C = WireframeTheme.colors;
 
@@ -163,119 +164,3 @@ export default function SettingsScreen() {
     </ScreenFrame>
   );
 }
-
-const s = StyleSheet.create({
-  content: {
-    flexGrow: 1,
-    justifyContent: "space-between",
-    padding: 16,
-    paddingBottom: 24,
-    gap: 20,
-  },
-  topGroup: {
-    gap: 12,
-  },
-  profileCard: {
-    backgroundColor: C.card,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: C.outline,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: C.primaryContainer,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  name: {
-    fontSize: 16,
-    fontFamily: FontFamily.headingExtraBold,
-    color: C.onSurface,
-  },
-  email: {
-    fontSize: 12,
-    fontFamily: FontFamily.bodyRegular,
-    color: C.muted,
-    marginTop: 2,
-  },
-  rolePill: {
-    backgroundColor: C.primaryContainer,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 9999,
-  },
-  roleText: {
-    color: C.primary,
-    fontSize: 12,
-    fontFamily: FontFamily.headingBold,
-  },
-  menuCard: {
-    backgroundColor: C.card,
-    borderRadius: 18,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: C.outline,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  menuTitle: {
-    fontSize: 14,
-    fontFamily: FontFamily.headingBold,
-    color: C.onSurface,
-  },
-  menuSub: {
-    fontSize: 12,
-    fontFamily: FontFamily.bodyRegular,
-    color: C.muted,
-    marginTop: 2,
-  },
-  syncCard: {
-    backgroundColor: C.card,
-    borderRadius: 18,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: C.outline,
-    gap: 12,
-  },
-  syncHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  syncBtn: {
-    backgroundColor: C.primaryContainer,
-    paddingVertical: 11,
-    borderRadius: 9999,
-    alignItems: "center",
-  },
-  syncBtnText: {
-    color: C.primary,
-    fontSize: 13,
-    fontFamily: FontFamily.headingBold,
-  },
-  logoutBtn: {
-    backgroundColor: C.error,
-    borderRadius: 9999,
-    paddingVertical: 15,
-    alignItems: "center",
-  },
-  logoutText: {
-    color: C.onPrimary,
-    fontSize: 15,
-    fontFamily: FontFamily.headingBold,
-  },
-});

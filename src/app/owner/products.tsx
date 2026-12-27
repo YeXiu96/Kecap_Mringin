@@ -1,5 +1,6 @@
-import React, { useCallback, useDeferredValue, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   Pressable,
@@ -10,10 +11,15 @@ import {
   View,
 } from "react-native";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
+import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
 import { BlueHeader, FormSheetModal, OwnerBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatRupiah, WireframeTheme } from "@/constants/theme";
+import {
+  fetchImportedKecapProducts,
+  type ImportedKecapProduct,
+} from "@/services/importedProductService";
 import {
   addWarehouseStock,
   fetchProducts,
@@ -51,6 +57,44 @@ export default function OwnerProductsScreen() {
   const [openedStock, setOpenedStock] = useState(0);
   const [retailPrice, setRetailPrice] = useState("11000");
   const [saving, setSaving] = useState(false);
+
+  // Modul 3: Katalog referensi produk kecap (hanya kecap) dari External API Open Food Facts v2
+  const [importedKecapList, setImportedKecapList] = useState<ImportedKecapProduct[]>([]);
+  const [loadingImports, setLoadingImports] = useState(true);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const loadImportedKecap = useCallback(async () => {
+    setLoadingImports(true);
+    setImportError(null);
+    try {
+      const items = await fetchImportedKecapProducts(false);
+      setImportedKecapList(items);
+    } catch (err: any) {
+      setImportError(err?.message || "Gagal mengambil data katalog kecap.");
+    } finally {
+      setLoadingImports(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchImportedKecapProducts()
+      .then((items) => {
+        if (!active) return;
+        setImportedKecapList(items);
+        setImportError(null);
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setImportError(err?.message || "Gagal mengambil data katalog kecap.");
+      })
+      .finally(() => {
+        if (active) setLoadingImports(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadData = useCallback(async (force = false) => {
     try {
@@ -103,6 +147,19 @@ export default function OwnerProductsScreen() {
     setSalesMargin("1500");
     setOpenedStock(0);
     setRetailPrice("11000");
+    setIsModalOpen(true);
+  };
+
+  const openNewProductFromImport = (item: ImportedKecapProduct) => {
+    setEditingId(undefined);
+    setName(item.title.toLowerCase().includes(item.brand.toLowerCase()) ? item.title : `${item.title} ${item.brand}`);
+    setVariant("Manis");
+    setSizeMl(String(item.sizeMl));
+    setWarehouseStock("20");
+    setFactoryPrice("10000");
+    setSalesMargin("2000");
+    setOpenedStock(0);
+    setRetailPrice("14000");
     setIsModalOpen(true);
   };
 
@@ -274,6 +331,66 @@ export default function OwnerProductsScreen() {
               ListEmptyComponent={
                 <View style={s.emptyBox}>
                   <Text style={s.emptyText}>Belum ada produk. Tekan tombol + untuk menambah produk.</Text>
+                </View>
+              }
+              ListFooterComponent={
+                <View style={s.importSection}>
+                  <View style={s.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.importSectionTitle}>Referensi Produk Kecap</Text>
+                      <Text style={s.productMeta}>
+                        Katalog kecap asli dari Open Food Facts • Ketuk untuk tambah ke katalog
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => void loadImportedKecap()}
+                      disabled={loadingImports}
+                      style={s.stokActionPill}
+                    >
+                      <Text style={s.stokActionText}>{loadingImports ? "..." : "Muat Ulang"}</Text>
+                    </Pressable>
+                  </View>
+
+                  {loadingImports && importedKecapList.length === 0 ? (
+                    <View style={s.emptyBox}>
+                      <ActivityIndicator color={C.primary} />
+                      <Text style={[s.emptyText, { marginTop: 8 }]}>Memuat katalog kecap...</Text>
+                    </View>
+                  ) : importError ? (
+                    <View style={s.emptyBox}>
+                      <Text style={s.emptyText}>{importError}</Text>
+                    </View>
+                  ) : importedKecapList.length === 0 ? (
+                    <View style={s.emptyBox}>
+                      <Text style={s.emptyText}>Belum ada data kecap tersedia.</Text>
+                    </View>
+                  ) : (
+                    importedKecapList.map((kecap) => (
+                      <Pressable
+                        key={kecap.code}
+                        onPress={() => openNewProductFromImport(kecap)}
+                        style={s.importCard}
+                      >
+                        <Image
+                          source={{ uri: kecap.thumbnail }}
+                          style={s.importThumb}
+                          contentFit="cover"
+                        />
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={s.productName} numberOfLines={1}>
+                            {kecap.title}
+                          </Text>
+                          <Text style={s.productMeta} numberOfLines={1}>
+                            Merek: {kecap.brand} • {kecap.quantityLabel}
+                          </Text>
+                          <Text style={s.importPrice}>Barcode: {kecap.code}</Text>
+                        </View>
+                        <View style={s.stokActionPill}>
+                          <Text style={s.stokActionText}>+ Tambah</Text>
+                        </View>
+                      </Pressable>
+                    ))
+                  )}
                 </View>
               }
             />
@@ -675,5 +792,39 @@ const s = StyleSheet.create({
     color: C.onPrimary,
     fontFamily: FontFamily.headingBold,
     fontSize: 14,
+  },
+  importSection: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: C.divider,
+    gap: 10,
+  },
+  importSectionTitle: {
+    fontSize: 15,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  importCard: {
+    backgroundColor: C.card,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: C.outline,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  importThumb: {
+    width: 54,
+    height: 54,
+    borderRadius: 12,
+    backgroundColor: C.surface,
+  },
+  importPrice: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+    marginTop: 2,
   },
 });
