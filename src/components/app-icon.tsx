@@ -38,6 +38,9 @@ const ICON_MAP = {
   close: "close",
   bottle: "liquor",
   transfer: "swap-horiz",
+  notifications: "notifications-active",
+  "flip-camera": "flip-camera-android",
+  filter: "tune",
 } as const satisfies Record<string, MaterialIconName>;
 
 export type AppIconName = keyof typeof ICON_MAP;

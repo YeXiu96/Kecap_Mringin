@@ -15,6 +15,11 @@ import { AppIcon } from "@/components/app-icon";
 import { BlueHeader, FormSheetModal, SalesBottomNav, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
+import {
+  LOW_WAREHOUSE_STOCK_THRESHOLD,
+  notifyLowStockIfNeeded,
+  notifyOwnersRemote,
+} from "@/lib/notificationService";
 import { canCancelStockMovement, localDateKey } from "@/services/domainRules";
 import {
   cancelStockMovementSameDay,
@@ -62,9 +67,7 @@ export default function SalesPickupScreen() {
       setProducts(prods);
       setInventory(inv);
       setMovements(movs);
-      if (prods.length > 0) {
-        setSelectedProductId((prev) => (prev && prods.some((p) => p.id === prev) ? prev : prods[0].id));
-      }
+      setSelectedProductId((prev) => (prev && prods.some((p) => p.id === prev) ? prev : ""));
     } catch (err: any) {
       console.warn("Gagal memuat data pickup:", err?.message);
     }
@@ -96,7 +99,7 @@ export default function SalesPickupScreen() {
   const salesQtyMap = useMemo(() => new Map(inventory.map((i) => [i.productId, i.goodQty])), [inventory]);
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p.name])), [products]);
   const selectedProduct = useMemo(
-    () => products.find((p) => p.id === selectedProductId) ?? products[0] ?? null,
+    () => (selectedProductId ? products.find((p) => p.id === selectedProductId) ?? null : null),
     [products, selectedProductId]
   );
 
@@ -127,6 +130,36 @@ export default function SalesPickupScreen() {
           : await salesReturnToWarehouse({ productId: selectedProduct.id, qty: effectiveQty, salesId: profile.id });
 
       setQty(1);
+      const salesName = profile.fullName || "Sales";
+      if (mode === "pickup") {
+        // Kirim remote push ke HP Owner (bukan ke HP Sales sendiri)
+        void notifyOwnersRemote(
+          "Sales Ambil Stok",
+          `${salesName} mengambil ${effectiveQty} botol ${selectedProduct.name} dari gudang.`,
+          "/owner/history"
+        );
+        const remainingWarehouse = Math.max(0, warehouseStock - effectiveQty);
+        if (remainingWarehouse <= LOW_WAREHOUSE_STOCK_THRESHOLD) {
+          void notifyOwnersRemote(
+            "Peringatan Stok Gudang Rendah",
+            `${selectedProduct.name} tersisa ${remainingWarehouse} botol setelah diambil ${salesName}.`,
+            "/owner/products"
+          );
+        }
+      } else {
+        // Kirim remote push ke HP Owner
+        void notifyOwnersRemote(
+          "Sales Kembalikan Stok",
+          `${salesName} mengembalikan ${effectiveQty} botol ${selectedProduct.name} ke gudang.`,
+          "/owner/history"
+        );
+        // Cek stok bawaan sales secara real-time setelah pengembalian
+        const remainingSalesStock = Math.max(0, salesGood - effectiveQty);
+        void notifyLowStockIfNeeded({
+          role: "sales",
+          items: [{ name: selectedProduct.name, qty: remainingSalesStock }],
+        });
+      }
       showMsg(
         res.queued ? "Tersimpan di HP" : "Berhasil",
         res.queued
@@ -286,7 +319,7 @@ export default function SalesPickupScreen() {
               </Pressable>
             </View>
 
-            {!selectedProduct ? (
+            {products.length === 0 ? (
               <View style={s.emptyBox}>
                 <Text style={s.emptyText}>
                   Belum ada produk aktif di gudang. Minta Owner menambahkan produk terlebih dahulu di menu Stok.
@@ -303,8 +336,13 @@ export default function SalesPickupScreen() {
                     <Text style={s.title}>Pilih Produk</Text>
                   </View>
                   <Pressable onPress={() => setProductPickerOpen(true)} style={s.dropdownPill}>
-                    <Text style={s.dropdownText} numberOfLines={1}>
-                      {selectedProduct.name} {selectedProduct.sizeMl} ml
+                    <Text
+                      style={[s.dropdownText, !selectedProduct && { color: C.muted }]}
+                      numberOfLines={1}
+                    >
+                      {selectedProduct
+                        ? `${selectedProduct.name} ${selectedProduct.sizeMl} ml`
+                        : "- Pilih Barang -"}
                     </Text>
                     <AppIcon name="chevron-down" size={22} color={C.muted} />
                   </Pressable>

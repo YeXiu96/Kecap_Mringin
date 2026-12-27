@@ -12,6 +12,7 @@ import {
 import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
+import { notifyLowStockIfNeeded } from "@/lib/notificationService";
 import { calculateRemainingConsignment } from "@/services/domainRules";
 import {
   fetchActiveSalesAccounts,
@@ -129,6 +130,26 @@ export default function DashboardScreen() {
       setSettlements(setts);
       setStores(stList);
       setSyncStatus(sync);
+
+      // Cek stok rendah otomatis untuk Owner (stok gudang <= 15) & Sales (stok bawaan <= 5)
+      if (isOwner) {
+        void notifyLowStockIfNeeded({
+          role: "owner",
+          items: prods.map((p) => ({ name: p.name, qty: p.warehouseStock })),
+        });
+      } else {
+        const prodNameMap = new Map(prods.map((p) => [p.id, p.name]));
+        const salesStockItems = inv.map((item) => ({
+          name: prodNameMap.get(item.productId) ?? "Kecap",
+          qty: item.goodQty,
+        }));
+        if (salesStockItems.length > 0) {
+          void notifyLowStockIfNeeded({
+            role: "sales",
+            items: salesStockItems,
+          });
+        }
+      }
       if (isOwner) {
         const [accounts, summary, unsettled] = await Promise.all([
           fetchActiveSalesAccounts({ force }),
@@ -405,34 +426,67 @@ export default function DashboardScreen() {
 
                 <Text style={s.sectionTitle}>Perlu Tindakan</Text>
 
-                <Pressable onPress={() => router.push("/settlements")} style={s.actionRowCard}>
-                  <View style={[s.circleIcon, { backgroundColor: C.errorBg }]}>
-                    <AppIcon name="warning" size={19} color={C.error} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.actionLabel}>Uang Belum Disetor</Text>
-                    <Text style={[s.actionBigVal, { color: C.error }]}>
-                      {formatRupiah(ownerStats.unsettledCash)}
+                {/* Kartu Terpadu Setoran (2 kolom kiri-kanan) */}
+                <Pressable onPress={() => router.push("/settlements")} style={s.combinedActionCard}>
+                  <View style={s.combinedHeader}>
+                    <View style={[s.smallCircleIcon, { backgroundColor: C.warningBg }]}>
+                      <AppIcon name="wallet" size={16} color={C.onWarning} />
+                    </View>
+                    <Text style={s.combinedHeaderTitle} numberOfLines={1}>
+                      Ringkasan Setoran &amp; Verifikasi
                     </Text>
-                    <Text style={s.actionSub}>
-                      {ownerStats.unsettledSalesCount > 0
-                        ? `Dari ${ownerStats.unsettledSalesCount} sales aktif`
-                        : "Semua uang sudah disetor"}
-                    </Text>
+                    <AppIcon name="chevron-right" size={20} color={C.muted} />
                   </View>
-                  <AppIcon name="chevron-right" size={20} color={C.muted} />
-                </Pressable>
 
-                <Pressable onPress={() => router.push("/settlements")} style={s.actionRowCard}>
-                  <View style={[s.circleIcon, { backgroundColor: C.warningBg }]}>
-                    <AppIcon name="wallet" size={19} color={C.onWarning} />
+                  <View style={s.combinedDividerH} />
+
+                  <View style={s.combinedColumns}>
+                    <View style={s.combinedColLeft}>
+                      <Text
+                        style={[s.combinedBigVal, { color: C.error }]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {formatRupiah(ownerStats.unsettledCash)}
+                      </Text>
+                      <View style={s.combinedLabelRow}>
+                        <AppIcon name="warning" size={13} color={C.error} />
+                        <Text style={s.actionLabel} numberOfLines={1}>
+                          Uang Belum Disetor
+                        </Text>
+                      </View>
+                      <View style={[s.combinedBadge, { backgroundColor: C.errorBg }]}>
+                        <Text style={[s.combinedBadgeText, { color: C.error }]} numberOfLines={1}>
+                          {ownerStats.unsettledSalesCount > 0
+                            ? `${ownerStats.unsettledSalesCount} sales aktif`
+                            : "Sudah disetor"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={s.combinedDividerV} />
+
+                    <View style={s.combinedColRight}>
+                      <Text
+                        style={s.combinedBigVal}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {ownerStats.totalPendingSettlements} setoran
+                      </Text>
+                      <View style={s.combinedLabelRow}>
+                        <AppIcon name="wallet" size={13} color={C.onWarning} />
+                        <Text style={s.actionLabel} numberOfLines={1}>
+                          Menunggu Verifikasi
+                        </Text>
+                      </View>
+                      <View style={[s.combinedBadge, { backgroundColor: C.warningBg }]}>
+                        <Text style={[s.combinedBadgeText, { color: C.onWarning }]} numberOfLines={1}>
+                          Verifikasi sekarang
+                        </Text>
+                      </View>
+                    </View>
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.actionLabel}>Setoran Menunggu Verifikasi</Text>
-                    <Text style={s.actionBigVal}>{ownerStats.totalPendingSettlements} setoran</Text>
-                    <Text style={s.actionSub}>Ketuk untuk verifikasi uang &amp; stok</Text>
-                  </View>
-                  <AppIcon name="chevron-right" size={20} color={C.muted} />
                 </Pressable>
 
                 {/* Ringkasan Stok 3 kolom sesuai wireframes/owner/ringkasan_owner */}
@@ -864,6 +918,69 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+  },
+  combinedActionCard: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: C.outline,
+    gap: 12,
+  },
+  combinedHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  combinedHeaderTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+  },
+  combinedDividerH: {
+    height: 1,
+    backgroundColor: C.divider,
+  },
+  combinedColumns: {
+    flexDirection: "row",
+    alignItems: "stretch",
+  },
+  combinedColLeft: {
+    flex: 1,
+    paddingRight: 10,
+    gap: 4,
+  },
+  combinedColRight: {
+    flex: 1,
+    paddingLeft: 12,
+    gap: 4,
+  },
+  combinedDividerV: {
+    width: 1,
+    backgroundColor: C.divider,
+    marginVertical: 2,
+  },
+  combinedBigVal: {
+    fontSize: 18,
+    fontFamily: FontFamily.headingExtraBold,
+    color: C.onSurface,
+  },
+  combinedLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  combinedBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9999,
+    marginTop: 4,
+  },
+  combinedBadgeText: {
+    fontSize: 11,
+    fontFamily: FontFamily.headingBold,
   },
   circleIcon: {
     width: 42,

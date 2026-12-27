@@ -4,7 +4,6 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -38,6 +37,7 @@ export default function OwnerTagihanScreen() {
   const [unsettledPayments, setUnsettledPayments] = useState<NotePayment[]>([]);
   const [selectedSalesId, setSelectedSalesId] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "COMPLETED" | "CANCELLED">("ALL");
+  const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const [handoverTarget, setHandoverTarget] = useState<NoteWithItems | null>(null);
@@ -113,6 +113,17 @@ export default function OwnerTagihanScreen() {
     return { totalBottles, totalValue };
   }, [activeBillings]);
 
+  const activeFilterCount = (statusFilter !== "ALL" ? 1 : 0) + (selectedSalesId !== "ALL" ? 1 : 0);
+  const statusLabelMap = {
+    ALL: "Semua Status",
+    ACTIVE: "Aktif",
+    COMPLETED: "Lunas",
+    CANCELLED: "Batal",
+  } as const;
+  const activeFilterSummary = `${statusLabelMap[statusFilter]} • ${
+    selectedSalesId === "ALL" ? "Semua Sales" : salesMap.get(selectedSalesId) ?? "Sales"
+  }`;
+
   const handleAssignSales = async (newSalesId: string) => {
     if (!handoverTarget) return;
     setSubmitting(true);
@@ -150,45 +161,29 @@ export default function OwnerTagihanScreen() {
                 </Text>
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
-                {(
-                  [
-                    { key: "ALL", label: "Semua" },
-                    { key: "ACTIVE", label: "Aktif" },
-                    { key: "COMPLETED", label: "Lunas" },
-                    { key: "CANCELLED", label: "Batal" },
-                  ] as const
-                ).map((st) => (
-                  <Pressable
-                    key={st.key}
-                    onPress={() => setStatusFilter(st.key)}
-                    style={[s.filterPill, statusFilter === st.key && s.filterPillActive]}
-                  >
-                    <Text style={[s.filterText, statusFilter === st.key && s.filterTextActive]}>
-                      {st.label}
-                    </Text>
-                  </Pressable>
-                ))}
+              <View style={s.filterBar}>
+                <Text style={s.filterSummaryText} numberOfLines={1}>
+                  {activeFilterSummary}
+                </Text>
                 <Pressable
-                  onPress={() => setSelectedSalesId("ALL")}
-                  style={[s.filterPill, selectedSalesId === "ALL" && s.filterPillActive]}
+                  onPress={() => setFilterModalOpen(true)}
+                  style={[s.filterTriggerBtn, activeFilterCount > 0 && s.filterTriggerBtnActive]}
                 >
-                  <Text style={[s.filterText, selectedSalesId === "ALL" && s.filterTextActive]}>
-                    Semua Sales
+                  <AppIcon
+                    name="filter"
+                    size={16}
+                    color={activeFilterCount > 0 ? C.onPrimary : C.primary}
+                  />
+                  <Text
+                    style={[
+                      s.filterTriggerText,
+                      activeFilterCount > 0 && s.filterTriggerTextActive,
+                    ]}
+                  >
+                    Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
                   </Text>
                 </Pressable>
-                {salesAccounts.map((acc) => (
-                  <Pressable
-                    key={acc.id}
-                    onPress={() => setSelectedSalesId(acc.id)}
-                    style={[s.filterPill, selectedSalesId === acc.id && s.filterPillActive]}
-                  >
-                    <Text style={[s.filterText, selectedSalesId === acc.id && s.filterTextActive]}>
-                      {acc.fullName}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
+              </View>
             </View>
           }
           renderItem={({ item }) => {
@@ -322,6 +317,72 @@ export default function OwnerTagihanScreen() {
         </View>
       </FormSheetModal>
 
+      <FormSheetModal visible={filterModalOpen} onClose={() => setFilterModalOpen(false)}>
+        <View style={s.modalCard}>
+          <Text style={s.modalTitle}>Filter Tagihan &amp; Nota</Text>
+
+          <Text style={s.filterSectionLabel}>Status Nota</Text>
+          <View style={s.filterWrapGrid}>
+            {(
+              [
+                { key: "ALL", label: "Semua" },
+                { key: "ACTIVE", label: "Aktif" },
+                { key: "COMPLETED", label: "Lunas" },
+                { key: "CANCELLED", label: "Batal" },
+              ] as const
+            ).map((st) => (
+              <Pressable
+                key={st.key}
+                onPress={() => setStatusFilter(st.key)}
+                style={[s.filterPill, statusFilter === st.key && s.filterPillActive]}
+              >
+                <Text style={[s.filterText, statusFilter === st.key && s.filterTextActive]}>
+                  {st.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={s.filterSectionLabel}>Sales</Text>
+          <View style={s.filterWrapGrid}>
+            <Pressable
+              onPress={() => setSelectedSalesId("ALL")}
+              style={[s.filterPill, selectedSalesId === "ALL" && s.filterPillActive]}
+            >
+              <Text style={[s.filterText, selectedSalesId === "ALL" && s.filterTextActive]}>
+                Semua Sales
+              </Text>
+            </Pressable>
+            {salesAccounts.map((acc) => (
+              <Pressable
+                key={acc.id}
+                onPress={() => setSelectedSalesId(acc.id)}
+                style={[s.filterPill, selectedSalesId === acc.id && s.filterPillActive]}
+              >
+                <Text style={[s.filterText, selectedSalesId === acc.id && s.filterTextActive]}>
+                  {acc.fullName}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={s.filterModalActions}>
+            <Pressable
+              onPress={() => {
+                setStatusFilter("ALL");
+                setSelectedSalesId("ALL");
+              }}
+              style={s.filterResetBtn}
+            >
+              <Text style={s.filterResetText}>Reset</Text>
+            </Pressable>
+            <Pressable onPress={() => setFilterModalOpen(false)} style={s.filterApplyBtn}>
+              <Text style={s.filterApplyText}>Terapkan</Text>
+            </Pressable>
+          </View>
+        </View>
+      </FormSheetModal>
+
       <OwnerBottomNav active="tagihan" />
     </ScreenFrame>
   );
@@ -359,8 +420,83 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontFamily: FontFamily.bodyRegular,
   },
-  filterRow: {
+  filterBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  filterSummaryText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: FontFamily.bodyMedium,
+    color: C.muted,
+  },
+  filterTriggerBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.outline,
+  },
+  filterTriggerBtnActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  filterTriggerText: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.primary,
+  },
+  filterTriggerTextActive: {
+    color: C.onPrimary,
+  },
+  filterSectionLabel: {
+    fontSize: 12,
+    fontFamily: FontFamily.headingBold,
+    color: C.onSurface,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  filterWrapGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
+  },
+  filterModalActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 16,
+  },
+  filterResetBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 9999,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+    alignItems: "center",
+  },
+  filterResetText: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.muted,
+  },
+  filterApplyBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 9999,
+    backgroundColor: C.primary,
+    alignItems: "center",
+  },
+  filterApplyText: {
+    fontSize: 13,
+    fontFamily: FontFamily.headingBold,
+    color: C.onPrimary,
   },
   filterPill: {
     paddingHorizontal: 14,

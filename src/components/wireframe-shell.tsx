@@ -15,7 +15,7 @@ import {
   BottomSheetScrollView,
 } from "@gorhom/bottom-sheet";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Href, router } from "expo-router";
+import { Href, router, usePathname } from "expo-router";
 import { AppIcon, AppIconName } from "@/components/app-icon";
 import { FontFamily, WireframeTheme } from "@/constants/theme";
 
@@ -198,6 +198,7 @@ export type OwnerTabKey = "ringkasan" | "stok" | "setoran" | "tagihan" | "lainny
 
 export function OwnerBottomNav({ active }: { active: OwnerTabKey }) {
   const insets = useSafeAreaInsets();
+  const pathname = usePathname();
   const tabs: { key: OwnerTabKey; icon: AppIconName; label: string; route: Href }[] = [
     { key: "ringkasan", icon: "dashboard", label: "Ringkasan", route: "/" },
     { key: "stok", icon: "inventory", label: "Stok", route: "/owner/products" },
@@ -211,11 +212,12 @@ export function OwnerBottomNav({ active }: { active: OwnerTabKey }) {
       <View style={[s.bottomNav, { paddingBottom: Math.max(insets.bottom + 8, Platform.OS === "ios" ? 22 : 12) }]}>
         {tabs.map((tab) => {
           const isActive = active === tab.key;
+          const isCurrentRoute = pathname === tab.route;
           return (
             <Pressable
               key={tab.key}
               onPress={() => {
-                if (!isActive) router.replace(tab.route);
+                if (!isCurrentRoute) router.replace(tab.route);
               }}
               style={[s.navItem, isActive && s.navItemActive]}
             >
@@ -234,11 +236,12 @@ export type SalesTabKey = "beranda" | "toko" | "distribusi" | "nota" | "setoran"
 
 export function SalesBottomNav({ active }: { active: SalesTabKey }) {
   const insets = useSafeAreaInsets();
+  const pathname = usePathname();
   return (
     <View style={s.bottomNavWrap}>
       <View style={[s.bottomNav, { paddingBottom: Math.max(insets.bottom + 8, Platform.OS === "ios" ? 22 : 12) }]}>
         <Pressable
-          onPress={() => active !== "beranda" && router.replace("/")}
+          onPress={() => pathname !== "/" && router.replace("/")}
           style={[s.navItem, active === "beranda" && s.navItemActive]}
         >
           <AppIcon name="home" size={20} color={active === "beranda" ? C.primary : C.muted} />
@@ -247,7 +250,7 @@ export function SalesBottomNav({ active }: { active: SalesTabKey }) {
         </Pressable>
 
         <Pressable
-          onPress={() => active !== "toko" && router.replace("/sales/stores")}
+          onPress={() => pathname !== "/sales/stores" && router.replace("/sales/stores")}
           style={[s.navItem, active === "toko" && s.navItemActive]}
         >
           <AppIcon name="store" size={20} color={active === "toko" ? C.primary : C.muted} />
@@ -267,7 +270,7 @@ export function SalesBottomNav({ active }: { active: SalesTabKey }) {
         </Pressable>
 
         <Pressable
-          onPress={() => active !== "nota" && router.replace("/notes")}
+          onPress={() => pathname !== "/notes" && router.replace("/notes")}
           style={[s.navItem, active === "nota" && s.navItemActive]}
         >
           <AppIcon name="receipt" size={20} color={active === "nota" ? C.primary : C.muted} />
@@ -276,7 +279,7 @@ export function SalesBottomNav({ active }: { active: SalesTabKey }) {
         </Pressable>
 
         <Pressable
-          onPress={() => active !== "setoran" && router.replace("/settlements")}
+          onPress={() => pathname !== "/settlements" && router.replace("/settlements")}
           style={[s.navItem, active === "setoran" && s.navItemActive]}
         >
           <AppIcon name="wallet" size={20} color={active === "setoran" ? C.primary : C.muted} />

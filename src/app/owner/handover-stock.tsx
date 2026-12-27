@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
-  FlatList,
   Pressable,
   StyleSheet,
   Text,
@@ -17,6 +16,7 @@ import {
   SheetBody,
 } from "@/components/wireframe-shell";
 import { FontFamily, WireframeTheme } from "@/constants/theme";
+import { notifyLowStockIfNeeded, notifyUserRemote } from "@/lib/notificationService";
 import {
   fetchActiveSalesAccounts,
   fetchProducts,
@@ -107,6 +107,18 @@ export default function OwnerHandoverStockScreen() {
     setSubmitting(true);
     try {
       await transferWarehouseToSales(selectedSalesId, selectedProduct.id, qty);
+      // Kirim Remote Push ke HP Sales penerima stok (bukan ke HP Owner sendiri)
+      void notifyUserRemote(
+        selectedSalesId,
+        "Stok Baru Diterima dari Owner",
+        `Owner menyerahkan ${qty} botol ${selectedProduct.name} ke stok bawaan Anda.`,
+        "/sales/pickup"
+      );
+      // Cek stok gudang secara real-time setelah penyerahan
+      void notifyLowStockIfNeeded({
+        role: "owner",
+        items: [{ name: selectedProduct.name, qty: remainingWarehouse }],
+      });
       showMsg(
         "Berhasil",
         `${qty} botol ${selectedProduct.name} diserahkan ke ${selectedSales?.fullName ?? "sales"}.`
@@ -219,44 +231,38 @@ export default function OwnerHandoverStockScreen() {
       <FormSheetModal visible={salesPickerOpen} onClose={() => setSalesPickerOpen(false)}>
         <View style={s.pickerSheet}>
           <Text style={s.pickerTitle}>Pilih Sales Aktif</Text>
-          <FlatList
-            data={salesAccounts}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <Pressable
-                onPress={() => {
-                  setSelectedSalesId(item.id);
-                  setSalesPickerOpen(false);
-                }}
-                style={[s.pickerItem, item.id === selectedSalesId && s.pickerItemActive]}
-              >
-                <Text style={s.pickerItemText}>{item.fullName}</Text>
-              </Pressable>
-            )}
-          />
+          {salesAccounts.map((item) => (
+            <Pressable
+              key={item.id}
+              onPress={() => {
+                setSelectedSalesId(item.id);
+                setSalesPickerOpen(false);
+              }}
+              style={[s.pickerItem, item.id === selectedSalesId && s.pickerItemActive]}
+            >
+              <Text style={s.pickerItemText}>{item.fullName}</Text>
+            </Pressable>
+          ))}
         </View>
       </FormSheetModal>
 
       <FormSheetModal visible={productPickerOpen} onClose={() => setProductPickerOpen(false)}>
         <View style={s.pickerSheet}>
           <Text style={s.pickerTitle}>Pilih Produk Gudang</Text>
-          <FlatList
-            data={products}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <Pressable
-                onPress={() => {
-                  setSelectedProductId(item.id);
-                  setProductPickerOpen(false);
-                }}
-                style={[s.pickerItem, item.id === selectedProductId && s.pickerItemActive]}
-              >
-                <Text style={s.pickerItemText}>
-                  {item.name} {item.sizeMl} ml (Stok: {item.warehouseStock} btl)
-                </Text>
-              </Pressable>
-            )}
-          />
+          {products.map((item) => (
+            <Pressable
+              key={item.id}
+              onPress={() => {
+                setSelectedProductId(item.id);
+                setProductPickerOpen(false);
+              }}
+              style={[s.pickerItem, item.id === selectedProductId && s.pickerItemActive]}
+            >
+              <Text style={s.pickerItemText}>
+                {item.name} {item.sizeMl} ml (Stok: {item.warehouseStock} btl)
+              </Text>
+            </Pressable>
+          ))}
         </View>
       </FormSheetModal>
     </ScreenFrame>
