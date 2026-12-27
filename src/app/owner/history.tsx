@@ -153,6 +153,13 @@ export default function OwnerHistoryScreen() {
       if (mov.movementType === "WAREHOUSE_TO_SALES") {
         title = "Serah Stok ke Sales";
         icon = "truck";
+      } else if (mov.movementType === "WAREHOUSE_RESTOCK") {
+        const isAdd = mov.qty >= 0;
+        title = isAdd ? "Tambah Stok Gudang" : "Penyesuaian Stok Gudang";
+        icon = "inventory";
+        iconBg = isAdd ? C.successBg : C.warningBg;
+        iconFg = isAdd ? C.success : C.onWarning;
+        rightText = `${isAdd ? "+" : ""}${mov.qty} btl`;
       } else if (mov.movementType === "SALES_PICKUP") {
         title = "Sales Ambil Barang";
         icon = "truck";
@@ -182,6 +189,24 @@ export default function OwnerHistoryScreen() {
         iconFg: mov.cancelledAt ? C.muted : iconFg,
         rightColor: mov.cancelledAt ? C.muted : C.primary,
         createdAt: mov.createdAt,
+      });
+    }
+
+    // Tampilkan produk baru yang ditambahkan Owner (termasuk dari Referensi Produk Kecap)
+    for (const prod of products) {
+      if (!prod.createdAt) continue;
+      const timeLabel = `${formatShortDate(prod.createdAt)}, ${formatShortTime(prod.createdAt)}`;
+      entries.push({
+        id: `prod-${prod.id}`,
+        category: "STOCK",
+        title: "Produk Baru Ditambahkan",
+        subtitle: `${prod.name} (${prod.sizeMl} ml • ${prod.variant}) • ${timeLabel}`,
+        rightText: formatRupiah(prod.storePrice),
+        icon: "bottle",
+        iconBg: C.primaryContainer,
+        iconFg: C.primary,
+        rightColor: C.primary,
+        createdAt: prod.createdAt,
       });
     }
 
@@ -217,7 +242,7 @@ export default function OwnerHistoryScreen() {
 
     entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return entries;
-  }, [movements, notes, productMap, salesMap, settlements, storeMap]);
+  }, [movements, notes, productMap, products, salesMap, settlements, storeMap]);
 
   const filtered = useMemo(() => {
     if (filter === "ALL") return activities;

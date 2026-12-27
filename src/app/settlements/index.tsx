@@ -23,6 +23,7 @@ import {
 import { SyncTag } from "@/components/sync-tag";
 import { FontFamily, formatRupiah, formatShortDate, formatShortTime, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
+import { notifyOwnersRemote, notifyUserRemote } from "@/lib/notificationService";
 import { calculateExpectedSettlement, reconcileCashFormula } from "@/services/calculationService";
 import { calculateRemainingConsignment, isSameCalendarDay } from "@/services/domainRules";
 import {
@@ -205,6 +206,12 @@ export default function SettlementsScreen() {
       });
       setNoteInput("");
       await loadData();
+      // Kirim Remote Push ke HP Owner agar segera diverifikasi
+      void notifyOwnersRemote(
+        `Setoran Harian dari ${profile.fullName || "Sales"}`,
+        `Setoran ${formatRupiah(expectedSummary.expectedCash)} menunggu verifikasi Anda.`,
+        "/settlements"
+      );
       showMsg(
         res.queued ? "Tersimpan di HP" : "Setoran Terkirim",
         res.queued
@@ -231,6 +238,15 @@ export default function SettlementsScreen() {
         isMatch,
         discrepancyNote: isMatch ? undefined : discrepancyNote.trim(),
       });
+      // Kirim Remote Push ke HP Sales yang bersangkutan
+      void notifyUserRemote(
+        verifyTarget.salesId,
+        isMatch ? "Setoran Diverifikasi Cocok" : "Selisih Setoran Dicatat",
+        isMatch
+          ? "Laporan setoran harian Anda telah dikonfirmasi cocok oleh Owner."
+          : `Owner mencatat selisih setoran: ${discrepancyNote.trim()}`,
+        "/settlements"
+      );
       setVerifyTarget(null);
       setDiscrepancyNote("");
       await loadData();

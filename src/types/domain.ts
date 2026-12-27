@@ -21,6 +21,7 @@ export interface Product {
   storePrice: number;
   retailPrice: number;
   isActive: boolean;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -131,6 +132,7 @@ export interface Settlement {
 
 export type StockMovementType =
   | "WAREHOUSE_TO_SALES"
+  | "WAREHOUSE_RESTOCK"
   | "SALES_PICKUP"
   | "SALES_RETURN_WAREHOUSE"
   | "SALES_PICKUP_CANCELLED"

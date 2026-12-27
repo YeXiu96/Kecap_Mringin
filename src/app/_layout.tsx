@@ -1,7 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode, useEffect } from "react";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { DarkTheme, DefaultTheme, ThemeProvider, Stack, useRouter, useSegments } from "expo-router";
+import { DarkTheme, DefaultTheme, ThemeProvider, Stack, usePathname, useRouter, useSegments } from "expo-router";
 import { useFonts } from "expo-font";
 import {
   Poppins_400Regular,
@@ -9,13 +9,21 @@ import {
   Poppins_600SemiBold,
   Poppins_700Bold,
 } from "@expo-google-fonts/poppins";
+import * as Notifications from "expo-notifications";
 import * as SplashScreen from "expo-splash-screen";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { ActivityIndicator, BackHandler, Platform, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
 
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { FontFamily, WireframeTheme } from "@/constants/theme";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { useAppSync } from "@/hooks/use-app-sync";
+import {
+  ensureDailySettlementReminder,
+  registerForPushNotificationsAsync,
+  resolveNotificationTargetRoute,
+  saveMyPushToken,
+  setupAndroidNotificationChannel,
+} from "@/lib/notificationService";
 
 const C = WireframeTheme.colors;
 
@@ -60,6 +68,7 @@ function RootLayoutNav() {
   const colorScheme = useColorScheme();
   const { session, profile, isLoading, refreshProfile, signOut } = useAuth();
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
   const [fontsLoaded, fontError] = useFonts({
     Poppins_400Regular,
@@ -69,6 +78,68 @@ function RootLayoutNav() {
   });
 
   useAppSync(session?.user.id);
+
+  // Modul 6: Siklus hidup notifikasi & registrasi FCM otomatis setelah login
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+
+    void setupAndroidNotificationChannel();
+
+    if (session && profile?.isActive) {
+      void registerForPushNotificationsAsync().then((res) => {
+        if (res.token) {
+          console.log("ExponentPushToken aktif:", res.token);
+          void saveMyPushToken(res.token);
+        }
+      });
+      if (profile.role === "sales") {
+        void ensureDailySettlementReminder();
+      }
+    }
+
+    void Notifications.getLastNotificationResponseAsync().then((response) => {
+      const target = resolveNotificationTargetRoute(response);
+      if (target && session && profile?.isActive) {
+        router.push(target as any);
+      }
+    });
+
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      console.log("Notifikasi foreground diterima:", notification.request.content.title);
+    });
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const target = resolveNotificationTargetRoute(response);
+      if (target && session && profile?.isActive) {
+        router.push(target as any);
+      }
+    });
+
+    return () => {
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  }, [session, profile?.isActive, profile?.role, router]);
+
+  // Navigasi tombol Back HP ala WhatsApp: dari halaman non-home kembali ke beranda, bukan keluar aplikasi
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      const inAuthGroup = segments[0] === "(auth)";
+      if (inAuthGroup || pathname === "/") {
+        return false; // Izinkan keluar aplikasi hanya saat di Beranda atau Login
+      }
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace("/");
+      }
+      return true;
+    });
+
+    return () => sub.remove();
+  }, [pathname, segments, router]);
 
   useEffect(() => {
     if (isLoading || (!fontsLoaded && !fontError)) return;

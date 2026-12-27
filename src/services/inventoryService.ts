@@ -168,6 +168,7 @@ export async function fetchProducts(options?: { force?: boolean }): Promise<Prod
           storePrice: row.store_price,
           retailPrice: row.retail_price,
           isActive: row.is_active,
+          createdAt: row.created_at ?? row.updated_at,
           updatedAt: row.updated_at,
         }));
       })

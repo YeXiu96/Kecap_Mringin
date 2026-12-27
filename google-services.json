@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1033721907727",
+    "project_id": "kecapmringin-dcb2d",
+    "storage_bucket": "kecapmringin-dcb2d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1033721907727:android:d9582aa08132f40685b17a",
+        "android_client_info": {
+          "package_name": "com.kecapmringin.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBfQYoG0elCODCkBrMXs0TFM5sdIZLXjCk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
