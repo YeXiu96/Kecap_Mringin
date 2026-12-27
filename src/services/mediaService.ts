@@ -12,6 +12,17 @@ const MAX_IMAGE_WIDTH = 1280;
 const JPEG_QUALITY = 0.7;
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
+export async function compressPhotoFromUri(uri: string): Promise<CompressedPhoto | null> {
+  const manipulated = await ImageManipulator.manipulateAsync(
+    uri,
+    [{ resize: { width: MAX_IMAGE_WIDTH } }],
+    { compress: JPEG_QUALITY, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+  );
+
+  if (!manipulated.base64) return null;
+  return { uri: manipulated.uri, base64: manipulated.base64 };
+}
+
 export async function pickCompressedPhoto(useCamera: boolean): Promise<CompressedPhoto | null> {
   if (useCamera) {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -33,15 +44,7 @@ export async function pickCompressedPhoto(useCamera: boolean): Promise<Compresse
     return null;
   }
 
-  const original = result.assets[0];
-  const manipulated = await ImageManipulator.manipulateAsync(
-    original.uri,
-    [{ resize: { width: MAX_IMAGE_WIDTH } }],
-    { compress: JPEG_QUALITY, format: ImageManipulator.SaveFormat.JPEG, base64: true }
-  );
-
-  if (!manipulated.base64) return null;
-  return { uri: manipulated.uri, base64: manipulated.base64 };
+  return compressPhotoFromUri(result.assets[0].uri);
 }
 
 export async function uploadPhotoToStorage(

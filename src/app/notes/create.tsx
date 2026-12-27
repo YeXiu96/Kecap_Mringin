@@ -11,9 +11,11 @@ import {
 import { Image } from "expo-image";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { AppIcon } from "@/components/app-icon";
+import { CameraCaptureModal } from "@/components/camera-capture-modal";
 import { BlueHeader, FormSheetModal, ScreenFrame, SheetBody } from "@/components/wireframe-shell";
 import { FontFamily, formatRupiah, WireframeTheme } from "@/constants/theme";
 import { useAuth } from "@/context/AuthContext";
+import { notifyLowStockIfNeeded, notifyOwnersRemote } from "@/lib/notificationService";
 import { fetchProducts, fetchSalesInventory, fetchStores } from "@/services/inventoryService";
 import { type CompressedPhoto, pickCompressedPhoto } from "@/services/mediaService";
 import { createDistributionNote } from "@/services/noteService";
@@ -42,6 +44,7 @@ export default function CreateDistributionNoteScreen() {
   const [noteType, setNoteType] = useState<NoteType>("CONSIGNMENT");
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [photo, setPhoto] = useState<CompressedPhoto | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -101,6 +104,10 @@ export default function CreateDistributionNoteScreen() {
   };
 
   const handlePhoto = async (useCamera: boolean) => {
+    if (useCamera && process.env.EXPO_OS !== "web") {
+      setCameraOpen(true);
+      return;
+    }
     try {
       const picked = await pickCompressedPhoto(useCamera);
       if (picked) setPhoto(picked);
@@ -128,6 +135,27 @@ export default function CreateDistributionNoteScreen() {
         localPhoto: photo ?? undefined,
         items: selectedItems.map((it) => ({ productId: it.product.id, qty: it.qty })),
         salesId: profile.id,
+      });
+
+      const storeLabel = selectedStore?.name ?? "Toko";
+      const noteLabel = noteType === "UPFRONT" ? "Nota Putih" : "Nota Merah";
+      const salesName = profile.fullName || "Sales";
+
+      // Kirim Remote Push ke HP Owner (bukan ke HP Sales sendiri)
+      void notifyOwnersRemote(
+        `${noteLabel} Baru (${salesName})`,
+        `${totals.qty} botol ke ${storeLabel} • ${formatRupiah(totals.storeBill)}.`,
+        "/owner/history"
+      );
+
+      // Cek stok bawaan sales secara real-time setelah distribusi nota
+      const updatedSalesItems = selectedItems.map((entry) => {
+        const before = stockMap.get(entry.product.id) ?? 0;
+        return { name: entry.product.name, qty: Math.max(0, before - entry.qty) };
+      });
+      void notifyLowStockIfNeeded({
+        role: "sales",
+        items: updatedSalesItems,
       });
 
       showMsg(
@@ -307,6 +335,13 @@ export default function CreateDistributionNoteScreen() {
           </Pressable>
         </ScrollView>
       </SheetBody>
+
+      <CameraCaptureModal
+        visible={cameraOpen}
+        title="Foto Bukti Nota"
+        onClose={() => setCameraOpen(false)}
+        onCaptured={(captured) => setPhoto(captured)}
+      />
 
       <FormSheetModal visible={storePickerOpen} onClose={() => setStorePickerOpen(false)}>
         <View style={s.pickerSheet}>
